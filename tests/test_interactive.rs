@@ -1,4 +1,4 @@
-mod common;
+﻿mod common;
 
 use common::synthetic;
 use ndarray::Array3;
@@ -29,6 +29,7 @@ fn test_cli(output_dir: std::path::PathBuf) -> scanstitch::cli::Cli {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Auto,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         write_master: false,
@@ -66,6 +67,7 @@ fn pipeline_cli(
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Auto,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         write_master: false,

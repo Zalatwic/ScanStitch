@@ -298,3 +298,353 @@ fn test_phase3_film_base_changes_channel_balance() {
         "film-base color should affect rendered channel balance"
     );
 }
+
+#[test]
+fn test_invert_negative_to_linear_positive_white_balances_per_channel_ranges() {
+    // A neutral grey scene recorded through an orange film base. The base attenuates
+    // channels unequally (R passes most, B least) AND each channel records a different
+    // scene-density range (modelled here as per-channel gamma 0.78/0.62/0.50 — real C-41
+    // channel-contrast spreads stay within roughly a 1.6x ratio). A correct per-channel
+    // inversion auto-levels each channel against its OWN robust Dmax, so a neutral scene
+    // must come back neutral (R == G == B at every pixel). A shared-Dmax inversion would
+    // leave a per-channel cast on the narrower-range channels. (Spreads beyond ~1.6x are
+    // scene/exposure effects, not film gamma, and are deliberately NOT fully levelled —
+    // see test_invert_negative_to_linear_positive_bounds_barely_exposed_channel_stretch.)
+    let width = 64usize;
+    let base = [13_000.0f64, 6_000.0, 3_000.0];
+    let gamma = [0.78f64, 0.62, 0.50];
+    let mut img = Array3::<u16>::zeros((1, width, 3));
+    for x in 0..width {
+        let s = x as f64 / (width as f64 - 1.0); // neutral scene ramp, identical per channel
+        for c in 0..3 {
+            // d_after_base(c) = gamma[c] * s  =>  sample(c) = base[c] * 10^(-gamma[c]*s)
+            let sample = base[c] * 10f64.powf(-gamma[c] * s);
+            img[[0, x, c]] = sample.round().clamp(1.0, 16_383.0) as u16;
+        }
+    }
+
+    let positive = scanstitch::density::invert_negative_to_linear_positive(&img, &base, 14);
+
+    assert_eq!(positive.dim(), (1, width, 3));
+    for x in 0..width {
+        let r = positive[[0, x, 0]];
+        let g = positive[[0, x, 1]];
+        let b = positive[[0, x, 2]];
+        for v in [r, g, b] {
+            assert!(
+                (0.0..=1.0).contains(&v),
+                "linear positive must be in [0,1], got {v} at x={x}"
+            );
+        }
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        assert!(
+            max - min <= 0.05 * max + 1e-3,
+            "neutral scene through orange base must invert to neutral positive at x={x}: [{r:.4},{g:.4},{b:.4}]"
+        );
+    }
+
+    // It must still be a positive: the most-exposed (densest-negative) end is brightest.
+    assert!(
+        positive[[0, width - 1, 0]] > positive[[0, 0, 0]],
+        "inverted output must increase with scene exposure"
+    );
+}
+
+#[test]
+fn test_invert_negative_to_linear_positive_preserves_scene_density_range() {
+    // A contrasty scene (wide recorded density span) must come back with deeper blacks than
+    // a flat scene (narrow span). Normalising every scene to the same fixed range would wash
+    // out high-contrast outdoor frames; the scene's own density span sets the output range.
+    let width = 64usize;
+    let base = [13_000.0f64, 6_000.0, 3_000.0];
+    let build = |span: f64| {
+        let mut img = Array3::<u16>::zeros((1, width, 3));
+        for x in 0..width {
+            let s = x as f64 / (width as f64 - 1.0); // neutral scene ramp
+            for c in 0..3 {
+                let sample = base[c] * 10f64.powf(-span * s);
+                img[[0, x, c]] = sample.round().clamp(1.0, 16_383.0) as u16;
+            }
+        }
+        img
+    };
+
+    let contrasty = scanstitch::density::invert_negative_to_linear_positive(&build(2.0), &base, 14);
+    let flat = scanstitch::density::invert_negative_to_linear_positive(&build(0.8), &base, 14);
+
+    let min_of = |img: &Array3<f64>| {
+        (0..width)
+            .map(|x| img[[0, x, 1]])
+            .fold(f64::INFINITY, f64::min)
+    };
+    let contrasty_black = min_of(&contrasty);
+    let flat_black = min_of(&flat);
+
+    // Both scenes place their brightest point at full white.
+    assert!(contrasty[[0, width - 1, 1]] > 0.95 && flat[[0, width - 1, 1]] > 0.95);
+    // The contrasty scene's blacks must sit well below the flat scene's blacks.
+    assert!(
+        contrasty_black < 0.5 * flat_black,
+        "scene density span must be preserved: contrasty black {contrasty_black:.4} should be far deeper than flat black {flat_black:.4}"
+    );
+}
+
+#[test]
+fn test_invert_negative_to_linear_positive_ignores_dense_edge_bands() {
+    // A nearly-opaque scanner-bar/rebate band that survives the border crop must not poison
+    // the density anchors: the white anchor and white balance have to come from interior
+    // scene content, not from an edge artifact several decades denser than any scene.
+    let width = 64usize;
+    let height = 40usize;
+    let base = [13_000.0f64, 6_000.0, 3_000.0];
+    let build = |poison_rows: usize| {
+        let mut img = Array3::<u16>::zeros((height, width, 3));
+        for y in 0..height {
+            for x in 0..width {
+                let s = x as f64 / (width as f64 - 1.0); // neutral scene ramp, span 0.8
+                for c in 0..3 {
+                    let sample = if y < poison_rows {
+                        1.0 // nearly opaque scan-edge band (~3.9D above base)
+                    } else {
+                        base[c] * 10f64.powf(-0.8 * s)
+                    };
+                    img[[y, x, c]] = sample.round().clamp(1.0, 16_383.0) as u16;
+                }
+            }
+        }
+        img
+    };
+
+    let clean = scanstitch::density::invert_negative_to_linear_positive(&build(0), &base, 14);
+    let poisoned = scanstitch::density::invert_negative_to_linear_positive(&build(2), &base, 14);
+
+    // Interior scene pixels must render the same with or without the edge band.
+    let y_probe = height / 2;
+    for x in 0..width {
+        for c in 0..3 {
+            let delta = (poisoned[[y_probe, x, c]] - clean[[y_probe, x, c]]).abs();
+            assert!(
+                delta < 0.06,
+                "edge band must not shift interior rendering: x={x} c={c} clean={:.4} poisoned={:.4}",
+                clean[[y_probe, x, c]],
+                poisoned[[y_probe, x, c]]
+            );
+        }
+    }
+    assert!(
+        (0..width)
+            .map(|x| poisoned[[y_probe, x, 1]])
+            .fold(f64::NEG_INFINITY, f64::max)
+            > 0.85,
+        "interior scene highlights must stay bright despite the edge band"
+    );
+}
+
+#[test]
+fn test_invert_negative_to_linear_positive_caps_implausible_density_span() {
+    // No C-41 scene records 3.5 decades above base; if the anchors claim such a span the
+    // render range is capped at a plausible film maximum so content is not crushed black.
+    let width = 64usize;
+    let base = [13_000.0f64, 6_000.0, 3_000.0];
+    let mut img = Array3::<u16>::zeros((1, width, 3));
+    for x in 0..width {
+        let s = x as f64 / (width as f64 - 1.0);
+        for c in 0..3 {
+            let sample = base[c] * 10f64.powf(-3.5 * s);
+            img[[0, x, c]] = sample.round().clamp(1.0, 16_383.0) as u16;
+        }
+    }
+
+    let positive = scanstitch::density::invert_negative_to_linear_positive(&img, &base, 14);
+    let darkest = (0..width)
+        .map(|x| positive[[0, x, 1]])
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        darkest > 10f64.powf(-2.5),
+        "render span must be capped at a plausible film range, got darkest {darkest:.5}"
+    );
+}
+
+#[test]
+fn test_invert_negative_to_linear_positive_enforces_minimum_render_contrast() {
+    // A thin, flat negative (narrow recorded density span) must still render with
+    // print-like contrast: without a minimum output span the deepest black is
+    // 10^-span (>= 0.2 linear for span 0.7), a milky grey. Like printing a thin
+    // negative on harder paper, the render stretches small spans up to a floor.
+    let width = 64usize;
+    let base = [13_000.0f64, 6_000.0, 3_000.0];
+    let mut img = Array3::<u16>::zeros((1, width, 3));
+    for x in 0..width {
+        let s = x as f64 / (width as f64 - 1.0); // neutral scene ramp, span 0.7
+        for c in 0..3 {
+            let sample = base[c] * 10f64.powf(-0.7 * s);
+            img[[0, x, c]] = sample.round().clamp(1.0, 16_383.0) as u16;
+        }
+    }
+
+    let positive = scanstitch::density::invert_negative_to_linear_positive(&img, &base, 14);
+
+    let darkest = (0..width)
+        .map(|x| positive[[0, x, 1]])
+        .fold(f64::INFINITY, f64::min);
+    let brightest = (0..width)
+        .map(|x| positive[[0, x, 1]])
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(brightest > 0.95, "white anchor must stay white");
+    assert!(
+        darkest < 0.06,
+        "thin negatives must render with at least print-like contrast, got black floor {darkest:.4}"
+    );
+    assert!(
+        darkest > 0.005,
+        "contrast normalisation must not over-stretch a flat scene to crushed black, got {darkest:.5}"
+    );
+}
+
+#[test]
+fn test_invert_negative_to_linear_positive_bounds_barely_exposed_channel_stretch() {
+    // A tungsten night scene barely exposes the blue layer: its recorded span is far
+    // narrower than red's for SCENE reasons, not film-gamma reasons. Fully auto-levelling
+    // blue would amplify its (noisy) sliver of signal ~3x into a teal cast. Per-channel
+    // gains are therefore bounded to a plausible film-gamma spread; beyond that the
+    // imbalance is treated as scene character and kept.
+    let width = 64usize;
+    let base = [13_000.0f64, 6_000.0, 3_000.0];
+    let gamma = [0.90f64, 0.62, 0.28]; // R/B ratio 3.2 — far beyond any film-gamma spread
+    let mut img = Array3::<u16>::zeros((1, width, 3));
+    for x in 0..width {
+        let s = x as f64 / (width as f64 - 1.0);
+        for c in 0..3 {
+            let sample = base[c] * 10f64.powf(-gamma[c] * s);
+            img[[0, x, c]] = sample.round().clamp(1.0, 16_383.0) as u16;
+        }
+    }
+
+    let result =
+        scanstitch::density::invert_negative_to_linear_positive_with_diagnostics(&img, &base, 14);
+    let positive = &result.linear_rgb;
+
+    let floor_of = |c: usize| {
+        (0..width)
+            .map(|x| positive[[0, x, c]])
+            .fold(f64::INFINITY, f64::min)
+    };
+    let red_floor = floor_of(0);
+    let blue_floor = floor_of(2);
+    assert!(
+        red_floor < 0.06,
+        "fully recorded red channel keeps deep blacks, got {red_floor:.4}"
+    );
+    assert!(
+        blue_floor > 3.0 * red_floor,
+        "barely-exposed blue must not be stretched to full black: blue {blue_floor:.4} red {red_floor:.4}"
+    );
+    assert!(
+        result.channel_scale[2] > result.robust_d_max[2] + 1e-9,
+        "blue scale must be bounded above its tiny recorded span: scale {:.4} dmax {:.4}",
+        result.channel_scale[2],
+        result.robust_d_max[2]
+    );
+}
+
+#[test]
+fn test_invert_negative_to_linear_positive_equalizes_midtone_crossover() {
+    // Channels that share endpoints but distribute density differently through the
+    // midtones (different film-layer curve shapes / imperfect base estimates) produce a
+    // midtone colour crossover after plain range normalisation: whites and blacks neutral,
+    // mids tinted. A bounded per-channel midtone equalisation pulls the channel medians
+    // together so a neutral grey ramp stays neutral through the middle as well.
+    let width = 257usize;
+    let base = [13_000.0f64, 6_000.0, 3_000.0];
+    let exponent = [1.0f64, 1.18, 0.88];
+    let mut img = Array3::<u16>::zeros((1, width, 3));
+    for x in 0..width {
+        let s = x as f64 / (width as f64 - 1.0);
+        for c in 0..3 {
+            // Same 0..0.9 density range per channel, different mid-curve shapes.
+            let sample = base[c] * 10f64.powf(-0.9 * s.powf(exponent[c]));
+            img[[0, x, c]] = sample.round().clamp(1.0, 16_383.0) as u16;
+        }
+    }
+
+    let result =
+        scanstitch::density::invert_negative_to_linear_positive_with_diagnostics(&img, &base, 14);
+    let positive = &result.linear_rgb;
+
+    // The midtone crossover must be largely neutralised at the centre of the ramp.
+    let x_mid = width / 2;
+    let r = positive[[0, x_mid, 0]];
+    let g = positive[[0, x_mid, 1]];
+    let b = positive[[0, x_mid, 2]];
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    assert!(
+        max - min < 0.10 * max,
+        "midtone crossover must be equalised: mid pixel [{r:.4},{g:.4},{b:.4}]"
+    );
+    // Endpoints stay neutral (gamma equalisation fixes mids without disturbing ends).
+    for x in [0, width - 1] {
+        let r = positive[[0, x, 0]];
+        let g = positive[[0, x, 1]];
+        let b = positive[[0, x, 2]];
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        assert!(
+            max - min <= 0.05 * max + 1e-3,
+            "endpoints must stay neutral at x={x}: [{r:.4},{g:.4},{b:.4}]"
+        );
+    }
+    // Diagnostics expose the applied per-channel midtone gammas. Note the direction:
+    // G's density curve bows DOWN (exponent > 1 on the scene ramp), so its NORMALIZED
+    // median (1 - s^1.4 at the median pixel) sits HIGH and needs gamma > 1 to pull it
+    // back to the joint target; B is the mirror case.
+    assert!(
+        result.midtone_gamma[1] > 1.0 + 1e-3 && result.midtone_gamma[2] < 1.0 - 1e-3,
+        "midtone gammas should reflect the correction: {:?}",
+        result.midtone_gamma
+    );
+}
+
+#[test]
+fn test_invert_negative_to_linear_positive_preserves_scene_dominant_tint() {
+    // A dusk sky filling most of the frame is legitimately blue-cyan: its channels
+    // disagree strongly, so it must NOT be treated as a crossover error. Midtone
+    // equalisation takes its evidence only from neutral-candidate pixels (channels in
+    // near-agreement). Here the candidates already agree, so the gammas stay at 1 and
+    // the saturated sky survives untouched.
+    let width = 256usize;
+    let base = [13_000.0f64, 6_000.0, 3_000.0];
+    let mut img = Array3::<u16>::zeros((4, width, 3));
+    for y in 0..4 {
+        for x in 0..width {
+            let s = x as f64 / (width as f64 - 1.0);
+            for c in 0..3 {
+                let d = if y < 3 {
+                    // 75% of frame: strongly tinted "sky" — channel densities far apart.
+                    match c {
+                        0 => 0.30 + 0.25 * s, // red dense (sky bright in B/G, dim in R)
+                        1 => 0.62 + 0.25 * s,
+                        _ => 0.70 + 0.25 * s,
+                    }
+                } else {
+                    // 25% of frame: a truly neutral ramp (identical per channel).
+                    0.95 * s
+                };
+                let sample = base[c] * 10f64.powf(-d);
+                img[[y, x, c]] = sample.round().clamp(1.0, 16_383.0) as u16;
+            }
+        }
+    }
+
+    let result =
+        scanstitch::density::invert_negative_to_linear_positive_with_diagnostics(&img, &base, 14);
+
+    for c in 0..3 {
+        assert!(
+            (result.midtone_gamma[c] - 1.0).abs() < 0.06,
+            "neutral candidates agree, so the tinted sky must not drive the gammas: {:?}",
+            result.midtone_gamma
+        );
+    }
+}

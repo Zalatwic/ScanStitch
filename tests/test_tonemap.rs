@@ -1859,3 +1859,344 @@ fn test_render_quality_diagnostics_separates_bright_saturated_pixels() {
         diagnostics.bright_saturated
     );
 }
+
+#[test]
+fn test_apply_scene_chroma_trim_moves_chroma_toward_luminance() {
+    let mut img = ndarray::Array3::<f64>::zeros((1, 2, 3));
+    // Saturated pixel and neutral pixel.
+    img[[0, 0, 0]] = 0.8;
+    img[[0, 0, 1]] = 0.4;
+    img[[0, 0, 2]] = 0.2;
+    for c in 0..3 {
+        img[[0, 1, c]] = 0.5;
+    }
+    // ProPhoto luminance weights used by the tone stage.
+    let luma = [0.2880f64, 0.7119, 0.0001];
+    let lum_before: f64 = (0..3).map(|c| luma[c] * img[[0, 0, c]]).sum();
+
+    scanstitch::tonemap::apply_scene_chroma_trim(&mut img, 0.95);
+
+    // Neutral pixel is untouched.
+    for c in 0..3 {
+        assert!(
+            (img[[0, 1, c]] - 0.5).abs() < 1e-12,
+            "neutral pixel must be unchanged"
+        );
+    }
+    // Saturated pixel: each channel moved 5% toward its luminance...
+    for (c, &v) in [0.8f64, 0.4, 0.2].iter().enumerate() {
+        let expected = lum_before + (v - lum_before) * 0.95;
+        assert!(
+            (img[[0, 0, c]] - expected).abs() < 1e-9,
+            "channel {c} expected {expected}, got {}",
+            img[[0, 0, c]]
+        );
+    }
+    // ...while luminance and channel ordering are preserved.
+    let lum_after: f64 = (0..3).map(|c| luma[c] * img[[0, 0, c]]).sum();
+    assert!((lum_after - lum_before).abs() < 1e-9, "luminance preserved");
+    assert!(
+        img[[0, 0, 0]] > img[[0, 0, 1]] && img[[0, 0, 1]] > img[[0, 0, 2]],
+        "hue ordering preserved"
+    );
+}
+
+#[test]
+fn test_negative_passthrough_auto_exposure_lifts_dark_midtones() {
+    // Unlike slide scans (whose as-shot brightness must be preserved, so their auto
+    // exposure only ever darkens), an inverted negative has no as-shot brightness; the
+    // renderer anchors its median on a mid-grey target and may LIFT.
+    let neutral_ramp = |lo: f64, hi: f64| {
+        let n = 512usize;
+        let mut img = ndarray::Array3::<f64>::zeros((1, n, 3));
+        for x in 0..n {
+            let v = lo + (hi - lo) * x as f64 / (n as f64 - 1.0);
+            for c in 0..3 {
+                img[[0, x, c]] = v;
+            }
+        }
+        img
+    };
+
+    // A dark-midtone scene gets a positive (lifting) EV.
+    let dark = neutral_ramp(0.13, 0.39);
+    let ev_dark = scanstitch::tonemap::negative_passthrough_auto_exposure_ev(&dark);
+    assert!(
+        ev_dark > 0.15,
+        "dark midtones should be lifted, got {ev_dark}"
+    );
+
+    // An even darker scene is lifted more, but never beyond the lift clamp.
+    let darker = neutral_ramp(0.025, 0.175);
+    let ev_darker = scanstitch::tonemap::negative_passthrough_auto_exposure_ev(&darker);
+    assert!(
+        ev_darker > ev_dark,
+        "darker scene should receive a larger lift ({ev_darker} vs {ev_dark})"
+    );
+    assert!(
+        ev_darker <= 1.25 + 1e-9,
+        "lift must respect the clamp, got {ev_darker}"
+    );
+
+    // A scene already at the target needs little correction in either direction.
+    let balanced = neutral_ramp(0.22, 0.52);
+    let ev_balanced = scanstitch::tonemap::negative_passthrough_auto_exposure_ev(&balanced);
+    assert!(
+        ev_balanced.abs() < 0.25,
+        "near-target scene should move little, got {ev_balanced}"
+    );
+
+    // A bimodal flash scene (dark background, substantial lit subject) must not chase its
+    // unreachable median: exposure anchors on the lit subject instead, well short of the
+    // full lift clamp, so faces are not blown milky.
+    let n = 512usize;
+    let mut flash = ndarray::Array3::<f64>::zeros((1, n, 3));
+    for x in 0..n {
+        let v = if x < (n * 4) / 5 { 0.08 } else { 0.66 };
+        for c in 0..3 {
+            flash[[0, x, c]] = v;
+        }
+    }
+    let ev_flash = scanstitch::tonemap::negative_passthrough_auto_exposure_ev(&flash);
+    assert!(
+        ev_flash > 0.25 && ev_flash < 0.45,
+        "flash scene should expose for the lit subject (~log2(0.85/0.66)), got {ev_flash}"
+    );
+
+    // Bright highlights veto the lift: pushing p95 past the rolloff ceiling is not allowed.
+    let mut hot = neutral_ramp(0.13, 0.39);
+    for x in 462..512 {
+        for c in 0..3 {
+            hot[[0, x, c]] = 1.30;
+        }
+    }
+    let ev_hot = scanstitch::tonemap::negative_passthrough_auto_exposure_ev(&hot);
+    assert!(
+        ev_hot < ev_dark && ev_hot <= 0.16 + 1e-9,
+        "hot highlights must cap the lift near the shoulder-overshoot ceiling, got {ev_hot}"
+    );
+}
+
+#[test]
+fn test_negative_passthrough_auto_exposure_lifts_dim_scene_with_pinned_white_point() {
+    // The linear-positive inversion pins its white point at 1.0 by construction (the
+    // brightest 0.5% maps to white), so p95 alone cannot distinguish "flash scene with a
+    // correctly exposed subject" from "dim everywhere with a pinned sliver of white".
+    // A dim-everywhere frame (negligible bright MASS: p90 far below the subject gate)
+    // must receive its full median-anchored lift, not be mistaken for a flash scene.
+    let n = 1000usize;
+    let mut dim = ndarray::Array3::<f64>::zeros((1, n, 3));
+    for x in 0..n {
+        let v = if x < 994 {
+            0.02 + 0.28 * x as f64 / 993.0
+        } else {
+            1.0 // the pinned auto-levels white point
+        };
+        for c in 0..3 {
+            dim[[0, x, c]] = v;
+        }
+    }
+    let ev = scanstitch::tonemap::negative_passthrough_auto_exposure_ev(&dim);
+    assert!(
+        ev > 0.9,
+        "dim scene with pinned white point must keep its full lift, got {ev}"
+    );
+    assert!(ev <= 1.25 + 1e-9, "lift must respect the clamp, got {ev}");
+}
+
+#[test]
+fn test_negative_passthrough_auto_exposure_never_darkens_flash_scene_with_pinned_top() {
+    // A flash scene whose lit subject already sits at the pinned white point: chasing the
+    // unreachable median is wrong (faces would blow out), but so is DARKENING an already
+    // dark frame. The exposure must hold steady at ~0 EV.
+    let n = 1000usize;
+    let mut flash = ndarray::Array3::<f64>::zeros((1, n, 3));
+    for x in 0..n {
+        let v = if x < 800 { 0.08 } else { 0.97 };
+        for c in 0..3 {
+            flash[[0, x, c]] = v;
+        }
+    }
+    let ev = scanstitch::tonemap::negative_passthrough_auto_exposure_ev(&flash);
+    assert!(
+        (-1e-9..0.05).contains(&ev),
+        "flash scene with pinned subject must hold ~0 EV (no darkening, no milky lift), got {ev}"
+    );
+}
+
+#[test]
+fn test_bounded_highlight_neutral_wb_neutralizes_cold_highlights() {
+    // A cold-scanned slide: every pixel carries a teal skew (G and B run above R). The
+    // bounded highlight-neutral white balance reads bright-but-not-clipped content and
+    // gains channels so highlights come back neutral.
+    let n = 4096usize;
+    let mut img = ndarray::Array3::<f64>::zeros((1, n, 3));
+    for x in 0..n {
+        let r = 0.02 + 0.70 * x as f64 / (n as f64 - 1.0);
+        img[[0, x, 0]] = r;
+        img[[0, x, 1]] = r * 1.12;
+        img[[0, x, 2]] = r * 1.30;
+    }
+
+    let wb = scanstitch::tonemap::bounded_highlight_neutral_wb(&mut img);
+
+    assert!(wb.applied, "cold cast must trigger the WB: {}", wb.note);
+    assert!(
+        wb.gains[0] > 1.15 && wb.gains[2] <= 1.0 + 1e-9,
+        "red must be gained up toward the blue reference: {:?}",
+        wb.gains
+    );
+    let x_probe = n - 1;
+    let r = img[[0, x_probe, 0]];
+    let g = img[[0, x_probe, 1]];
+    let b = img[[0, x_probe, 2]];
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    assert!(
+        max - min < 0.08 * max,
+        "highlights must be near-neutral after WB: [{r:.4},{g:.4},{b:.4}]"
+    );
+}
+
+#[test]
+fn test_bounded_highlight_neutral_wb_equalizes_midtone_weighted_fade() {
+    // Age-faded E-6 loses dye mid-curve: highlights stay nearly neutral while midtones
+    // drown in cyan. Highlight gains alone under-correct, so once a cast is confirmed in
+    // the highlights, a bounded per-channel midtone gamma pulls the channel medians
+    // together as well.
+    let n = 4096usize;
+    let mut img = ndarray::Array3::<f64>::zeros((1, n, 3));
+    for x in 0..n {
+        let b = 0.02 + 0.90 * x as f64 / (n as f64 - 1.0);
+        img[[0, x, 0]] = b.powf(1.35) * 0.80; // red: deficient at the top, worse mid-curve
+        img[[0, x, 1]] = b * 0.97;
+        img[[0, x, 2]] = b;
+    }
+
+    let wb = scanstitch::tonemap::bounded_highlight_neutral_wb(&mut img);
+
+    assert!(wb.applied, "faded slide must trigger the WB: {}", wb.note);
+    assert!(
+        wb.midtone_gamma[0] < 1.0 - 1e-3,
+        "red midtones must be lifted by a gamma below 1: {:?}",
+        wb.midtone_gamma
+    );
+    // The mid-ramp probe must be much closer to neutral than the raw cast was.
+    let x_mid = n / 2;
+    let r = img[[0, x_mid, 0]];
+    let b = img[[0, x_mid, 2]];
+    assert!(
+        r / b > 0.80,
+        "midtone red deficiency must be substantially corrected: R/B {:.3}",
+        r / b
+    );
+}
+
+#[test]
+fn test_bounded_highlight_neutral_wb_keeps_intentional_mid_colour_when_highlights_neutral() {
+    // Infrared false colour (and any intentional grade) has NEUTRAL highlights with
+    // strongly tinted mids. The midtone stage is gated on the highlight stage finding a
+    // cast, so such frames must pass through completely untouched.
+    let n = 4096usize;
+    let mut img = ndarray::Array3::<f64>::zeros((1, n, 3));
+    for x in 0..n {
+        let b = 0.02 + 0.90 * x as f64 / (n as f64 - 1.0);
+        // Magenta mids via a mid-weighted bump on R/B that dies off quickly toward the
+        // bright end, so the highlight band itself stays neutral.
+        let bump = 0.25 * (4.0 * b * (1.0 - b)).powi(2);
+        img[[0, x, 0]] = (b + bump).min(1.0);
+        img[[0, x, 1]] = b;
+        img[[0, x, 2]] = (b + bump).min(1.0);
+    }
+    let before = img.clone();
+
+    let wb = scanstitch::tonemap::bounded_highlight_neutral_wb(&mut img);
+
+    assert!(
+        !wb.applied,
+        "neutral highlights must gate off the whole WB: {}",
+        wb.note
+    );
+    for c in 0..3 {
+        assert!(
+            (wb.midtone_gamma[c] - 1.0).abs() < 1e-12,
+            "midtone stage must not run: {:?}",
+            wb.midtone_gamma
+        );
+    }
+    assert_eq!(
+        img, before,
+        "intentional colour must pass through untouched"
+    );
+}
+
+#[test]
+fn test_bounded_highlight_neutral_wb_noops_when_already_neutral() {
+    let n = 4096usize;
+    let mut img = ndarray::Array3::<f64>::zeros((1, n, 3));
+    for x in 0..n {
+        let v = 0.02 + 0.85 * x as f64 / (n as f64 - 1.0);
+        for c in 0..3 {
+            img[[0, x, c]] = v;
+        }
+    }
+    let before = img.clone();
+
+    let wb = scanstitch::tonemap::bounded_highlight_neutral_wb(&mut img);
+
+    assert!(!wb.applied, "neutral input must noop: {}", wb.note);
+    for c in 0..3 {
+        assert!((wb.gains[c] - 1.0).abs() < 1e-12, "gains: {:?}", wb.gains);
+    }
+    assert_eq!(img, before, "noop must leave pixels untouched");
+}
+
+#[test]
+fn test_bounded_highlight_neutral_wb_bounds_extreme_casts() {
+    // A drowned cast (e.g. deeply aged slide) demands gains beyond plausibility; the WB
+    // must stay bounded rather than invent colour that the film no longer carries.
+    let n = 4096usize;
+    let mut img = ndarray::Array3::<f64>::zeros((1, n, 3));
+    for x in 0..n {
+        let b = 0.02 + 0.90 * x as f64 / (n as f64 - 1.0);
+        img[[0, x, 0]] = b * 0.30; // R demands a 3.3x gain
+        img[[0, x, 1]] = b * 0.85;
+        img[[0, x, 2]] = b;
+    }
+
+    let wb = scanstitch::tonemap::bounded_highlight_neutral_wb(&mut img);
+
+    assert!(wb.applied);
+    assert!(
+        wb.gains[0] <= 1.80 + 1e-9,
+        "gains must stay bounded: {:?}",
+        wb.gains
+    );
+}
+
+#[test]
+fn test_bounded_highlight_neutral_wb_protects_highlights_from_clipping() {
+    // Neutralisation must not push bright content past 1.0: if the gained channels would
+    // clip (e.g. red speculars above the highlight band that drives the gains), all gains
+    // are rescaled down together.
+    let n = 4096usize;
+    let mut img = ndarray::Array3::<f64>::zeros((1, n, 3));
+    for x in 0..n {
+        let b = 0.02 + 0.96 * x as f64 / (n as f64 - 1.0);
+        img[[0, x, 0]] = b * 0.72;
+        img[[0, x, 1]] = b * 0.88;
+        img[[0, x, 2]] = b;
+    }
+    for x in n - 12..n {
+        img[[0, x, 0]] = 0.985; // red speculars that a naive red gain would clip
+    }
+
+    let wb = scanstitch::tonemap::bounded_highlight_neutral_wb(&mut img);
+
+    assert!(wb.applied);
+    let peak = img.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        peak <= 1.0 + 1e-6,
+        "white balance must not clip highlights, peak {peak}"
+    );
+}

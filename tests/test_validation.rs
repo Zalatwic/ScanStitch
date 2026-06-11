@@ -1,4 +1,4 @@
-#![recursion_limit = "512"]
+﻿#![recursion_limit = "512"]
 
 mod common;
 use common::synthetic;
@@ -7292,6 +7292,7 @@ fn write_fixture_suite_tracked_baseline(
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Auto,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         write_master: false,

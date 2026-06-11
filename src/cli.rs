@@ -44,6 +44,26 @@ impl InputMode {
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 #[clap(rename_all = "kebab-case")]
+pub enum PositiveWbMode {
+    /// Bounded highlight-neutral white balance (with midtone follow-up) on positive
+    /// passthrough renders. Corrects scanner/age casts on ordinary slides.
+    Auto,
+    /// No automatic white balance. Required for intentional looks the statistics cannot
+    /// recognise — infrared/false-colour stock, cross-processing — which auto would wash.
+    Off,
+}
+
+impl PositiveWbMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PositiveWbMode::Auto => "auto",
+            PositiveWbMode::Off => "off",
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+#[clap(rename_all = "kebab-case")]
 pub enum RenderIntent {
     /// Deterministic finished render with clean tone placement, bounded vibrance, and chroma noise cleanup.
     ModernClean,
@@ -145,6 +165,11 @@ pub struct Cli {
     /// Input scan mode: negative film or already-positive RGB.
     #[arg(long, value_enum, default_value = "negative")]
     pub input_mode: InputMode,
+
+    /// Automatic white balance for positive passthrough renders. Use "off" for
+    /// false-colour/cross-processed stock (e.g. infrared EIR) whose look must survive.
+    #[arg(long, value_enum, default_value = "auto")]
+    pub positive_wb: PositiveWbMode,
 
     /// Finished-render intent.
     #[arg(long, value_enum, default_value = "modern-clean")]

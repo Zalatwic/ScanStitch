@@ -1,7 +1,9 @@
 use clap::Parser;
 use image::{Rgb, RgbImage};
 use ndarray::Array3;
-use scanstitch::cli::{Cli as PipelineCli, InputMode, QualityMode, RenderInputMode, RenderIntent};
+use scanstitch::cli::{
+    Cli as PipelineCli, InputMode, PositiveWbMode, QualityMode, RenderInputMode, RenderIntent,
+};
 use scanstitch::colorspace::ColorMode;
 use scanstitch::report::PipelineReport;
 use scanstitch::validation::{
@@ -1240,6 +1242,7 @@ fn run_roll_suite_child(cli: &ValidationCli) -> Result<(), Box<dyn std::error::E
         color_mode: cli.color_mode,
         render_input: cli.render_input,
         input_mode: cli.input_mode,
+        positive_wb: PositiveWbMode::Auto,
         render_intent: cli.render_intent,
         quality_mode: cli.quality_mode,
         write_master: cli.write_master,
@@ -1717,6 +1720,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             color_mode: cli.color_mode,
             render_input: cli.render_input,
             input_mode: cli.input_mode,
+            positive_wb: PositiveWbMode::Auto,
             render_intent: cli.render_intent,
             quality_mode: cli.quality_mode,
             write_master: cli.write_master,
@@ -7831,6 +7835,7 @@ fn run_roll_suite_entry(
         color_mode: cli.color_mode,
         render_input: roll_suite_render_input(cli.input_mode, cli.render_input),
         input_mode: cli.input_mode,
+        positive_wb: PositiveWbMode::Auto,
         render_intent: cli.render_intent,
         quality_mode: cli.quality_mode,
         write_master: cli.write_master,
@@ -9266,6 +9271,7 @@ fn run_fixture_suite_entry(
         color_mode: cli.color_mode,
         render_input: cli.render_input,
         input_mode,
+        positive_wb: PositiveWbMode::Auto,
         render_intent: cli.render_intent,
         quality_mode: cli.quality_mode,
         write_master: cli.write_master,
