@@ -15,9 +15,11 @@ const LINEAR_POSITIVE_ANCHOR_EDGE_INSET: f64 = 0.05;
 const LINEAR_POSITIVE_MAX_SCENE_DENSITY_SPAN: f64 = 2.4;
 /// Minimum OUTPUT density span for the render. A thin, flat negative records well under a
 /// decade; rendered at its native span the deepest black is 10^-span (>= 0.1 linear), a
-/// milky grey. Like printing a thin negative on harder paper, small spans are stretched
-/// up to this print-like floor. (Corpus survey 2026-06: 611/1429 negatives recorded a
-/// span < 1.0 and published milky.)
+/// milky grey. Small spans are stretched up to this print-like floor. (Corpus survey 2026-06:
+/// 611/1429 negatives recorded a span < 1.0 and published milky.) The crush of low-key frames
+/// was NOT this stretch but the unclamped Pass-3 normalisation (see the `.clamp(0.0, 1.0)`
+/// below); with that clamp in place this print floor is safe and keeps thin negatives from
+/// going milky.
 const LINEAR_POSITIVE_MIN_RENDER_DENSITY_SPAN: f64 = 1.40;
 /// Per-channel auto-level gains are trusted up to this ratio between the widest and the
 /// narrowest channel span. Real film-layer contrast spreads stay within roughly 1.6x;
@@ -610,7 +612,13 @@ pub fn invert_negative_to_linear_positive_with_diagnostics(
                 for c in 0..3 {
                     let d = density_after_base(img[[y, x, c]], max_val, base_density[c]);
                     let inverted = (robust_d_max[c] - d).max(0.0);
-                    let normalized = inverted / channel_scale[c];
+                    // Clamp to [0,1] to match the Pass 2.5 evidence pass. Pixels CLEARER than
+                    // the estimated base (d < 0, common in dusk/night frames whose base sits a
+                    // touch dark) invert to more than channel_scale; left unclamped they map
+                    // BELOW the output black point (10^-span) and crush to an unrecoverable
+                    // near-zero the tone stage cannot lift. Clamping pins the darkest scene
+                    // content to the recoverable black point instead.
+                    let normalized = (inverted / channel_scale[c]).clamp(0.0, 1.0);
                     let shaped = if (midtone_gamma[c] - 1.0).abs() > 1e-9 {
                         normalized.powf(midtone_gamma[c])
                     } else {
