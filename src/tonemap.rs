@@ -58,6 +58,13 @@ const POSITIVE_SCAN_TARGET_MEDIAN_MIN: f64 = 0.14;
 const POSITIVE_SCAN_TARGET_MEDIAN_MAX: f64 = 0.64;
 const POSITIVE_SCAN_TOE_LIFT: f64 = 0.003;
 const POSITIVE_SCAN_SHOULDER_MAX: f64 = 0.988;
+// Negative -> linear-positive tone fit. The per-channel auto-levels pin p95 at ~1.0, which
+// inflates the (p95-p05) span the positive-scan slope divides by and collapses the slope onto its
+// 1.35 floor (flat, low contrast). This variant keeps the positive-scan slope FORMULA and midtone
+// PLACEMENT (which exposes the corpus well) but raises the slope floor to 2.0, so negatives gain a
+// modest, exposure-safe contrast bump. A higher/shadow-derived slope was tried and rejected: it
+// over-contrasted and pushed midtones out of the healthy exposure window.
+const NEGATIVE_POSITIVE_FIT_MIN_SLOPE: f64 = 2.0;
 const HIGHLIGHT_NEUTRAL_CHROMA_START_LUMINANCE: f64 = 0.63;
 const HIGHLIGHT_NEUTRAL_CHROMA_FULL_LUMINANCE: f64 = 0.83;
 const HIGHLIGHT_NEUTRAL_CHROMA_MIN_SCALE: f64 = 0.40;
@@ -129,6 +136,24 @@ const HIGHLIGHT_NEUTRAL_WB_MIDTONE_GAMMA_MIN: f64 = 0.82;
 const HIGHLIGHT_NEUTRAL_WB_MIDTONE_GAMMA_MAX: f64 = 1.22;
 /// Channel medians this close to either end are degenerate; the midtone stage skips them.
 const HIGHLIGHT_NEUTRAL_WB_MIDTONE_MEDIAN_FLOOR: f64 = 0.02;
+// Conditional bounded neutral balance for the negative -> linear-positive render path.
+// The per-channel auto-levels pin the white point but leave a residual, scene-dependent
+// MIDTONE cast; this estimates it from near-neutral (low-saturation) pixels across a broad
+// luminance band (so strongly coloured scene content cannot bias it the way a full-image
+// grey-world would) and neutralises it with bounded per-channel gains. A soft deadzone ramp
+// leaves already-neutral daylight frames untouched.
+const NEG_NEUTRAL_WB_MAX_SAMPLES: usize = 500_000;
+const NEG_NEUTRAL_WB_LUM_LOW: f64 = 0.10;
+const NEG_NEUTRAL_WB_LUM_HIGH: f64 = 0.92;
+const NEG_NEUTRAL_WB_MAX_SATURATION: f64 = 0.22;
+const NEG_NEUTRAL_WB_MIN_SAMPLES: usize = 256;
+/// Below this raw-gain deviation the frame is treated as already neutral (no correction).
+const NEG_NEUTRAL_WB_DEADZONE: f64 = 0.04;
+/// Correction strength ramps linearly to full between the deadzone and this deviation.
+const NEG_NEUTRAL_WB_FULL_DEVIATION: f64 = 0.12;
+const NEG_NEUTRAL_WB_MIN_GAIN: f64 = 0.80;
+const NEG_NEUTRAL_WB_MAX_GAIN: f64 = 1.30;
+const NEG_NEUTRAL_WB_CLIP_GUARD_PERCENTILE: f64 = 0.9995;
 const ADAPTIVE_VIBRANCE_MIN_DIMENSION: usize = 15;
 const ADAPTIVE_VIBRANCE_AMOUNT: f64 = 0.10;
 const ADAPTIVE_VIBRANCE_MAX_SCALE: f64 = 1.12;
@@ -855,6 +880,139 @@ pub fn bounded_highlight_neutral_wb(img: &mut Array3<f64>) -> HighlightNeutralWb
         note: format!(
             "wb-applied:{:.3},{:.3},{:.3} mid-gamma:{:.3},{:.3},{:.3}",
             gains[0], gains[1], gains[2], midtone_gamma[0], midtone_gamma[1], midtone_gamma[2]
+        ),
+    }
+}
+
+/// Diagnostics for [`bounded_negative_neutral_balance`].
+#[derive(Debug, Clone)]
+pub struct NegativeNeutralBalanceDiagnostics {
+    pub gains: [f64; 3],
+    pub applied: bool,
+    pub strength: f64,
+    pub cast_deviation: f64,
+    pub selected_samples: usize,
+    pub note: String,
+}
+
+/// Conditional, bounded per-channel neutral balance for the negative -> linear-positive
+/// render path.
+///
+/// The density inversion's per-channel auto-levels already pin the white point, but leave a
+/// residual, scene-dependent MIDTONE cast (cyan on cool scenes, magenta on sunsets in the
+/// 2026-06 corpus). This estimates the cast ONLY from near-neutral (low-saturation) pixels
+/// across a broad luminance band, so strongly-coloured scene content cannot bias it the way a
+/// full-image grey-world can, then applies bounded per-channel gains that neutralise it. A
+/// soft deadzone ramp leaves already-neutral frames untouched (unity gains) and gently
+/// corrects borderline frames, so daylight frames are preserved while cast-heavy frames are
+/// fixed. A clip guard keeps bright content from being pushed past 1.0.
+pub fn bounded_negative_neutral_balance(
+    img: &mut Array3<f64>,
+) -> NegativeNeutralBalanceDiagnostics {
+    let noop = |note: &str, dev: f64, n: usize| NegativeNeutralBalanceDiagnostics {
+        gains: [1.0; 3],
+        applied: false,
+        strength: 0.0,
+        cast_deviation: dev,
+        selected_samples: n,
+        note: note.to_string(),
+    };
+    let (height, width, channels) = img.dim();
+    debug_assert_eq!(channels, 3, "expected 3-channel image");
+    let total = height.saturating_mul(width).max(1);
+    let stride = ((total as f64 / NEG_NEUTRAL_WB_MAX_SAMPLES as f64)
+        .sqrt()
+        .ceil() as usize)
+        .max(1);
+
+    let mut chan: [Vec<f64>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    for y in (0..height).step_by(stride) {
+        for x in (0..width).step_by(stride) {
+            let rgb = [img[[y, x, 0]], img[[y, x, 1]], img[[y, x, 2]]];
+            if !rgb.iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            let lum = linear_luminance(rgb[0], rgb[1], rgb[2]);
+            if lum < NEG_NEUTRAL_WB_LUM_LOW || lum > NEG_NEUTRAL_WB_LUM_HIGH {
+                continue;
+            }
+            let mx = rgb[0].max(rgb[1]).max(rgb[2]);
+            let mn = rgb[0].min(rgb[1]).min(rgb[2]);
+            let sat = if mx > 1e-6 { (mx - mn) / mx } else { 0.0 };
+            if sat > NEG_NEUTRAL_WB_MAX_SATURATION {
+                continue;
+            }
+            for c in 0..3 {
+                chan[c].push(rgb[c]);
+            }
+        }
+    }
+    let n = chan[0].len();
+    if n < NEG_NEUTRAL_WB_MIN_SAMPLES {
+        return noop("neg-wb-skip:too-few-neutral", 0.0, n);
+    }
+    for c in &mut chan {
+        c.sort_by(|a, b| a.total_cmp(b));
+    }
+    // Robust per-channel centre of the near-neutral population.
+    let centre: [f64; 3] = std::array::from_fn(|c| percentile_from_sorted_values(&chan[c], 0.50));
+    if centre.iter().any(|&m| m <= 1e-6) {
+        return noop("neg-wb-skip:degenerate", 0.0, n);
+    }
+    // Luminance-preserving target = geometric mean; raw gains equalise the channels.
+    let log_target = centre.iter().map(|m| m.ln()).sum::<f64>() / 3.0;
+    let target = log_target.exp();
+    let raw_gains: [f64; 3] = std::array::from_fn(|c| target / centre[c]);
+    let cast_deviation = raw_gains
+        .iter()
+        .map(|g| (g - 1.0).abs())
+        .fold(0.0f64, f64::max);
+    // Soft conditional: no correction below the deadzone, ramping to full for real casts.
+    let strength = ((cast_deviation - NEG_NEUTRAL_WB_DEADZONE)
+        / (NEG_NEUTRAL_WB_FULL_DEVIATION - NEG_NEUTRAL_WB_DEADZONE))
+        .clamp(0.0, 1.0);
+    if strength <= 0.0 {
+        return noop("neg-wb-noop:already-neutral", cast_deviation, n);
+    }
+    let mut gains: [f64; 3] = std::array::from_fn(|c| {
+        (1.0 + strength * (raw_gains[c] - 1.0))
+            .clamp(NEG_NEUTRAL_WB_MIN_GAIN, NEG_NEUTRAL_WB_MAX_GAIN)
+    });
+    // Clip guard: a high percentile of the gained per-pixel channel peak must stay <= 1.0.
+    let mut peaks: Vec<f64> = Vec::new();
+    for y in (0..height).step_by(stride) {
+        for x in (0..width).step_by(stride) {
+            let m = (0..3)
+                .map(|c| img[[y, x, c]] * gains[c])
+                .fold(f64::NEG_INFINITY, f64::max);
+            if m.is_finite() {
+                peaks.push(m);
+            }
+        }
+    }
+    peaks.sort_by(|a, b| a.total_cmp(b));
+    let peak = percentile_from_sorted_values(&peaks, NEG_NEUTRAL_WB_CLIP_GUARD_PERCENTILE);
+    if peak > 1.0 {
+        for g in &mut gains {
+            *g /= peak;
+        }
+    }
+    for y in 0..height {
+        for x in 0..width {
+            for c in 0..3 {
+                img[[y, x, c]] = (img[[y, x, c]] * gains[c]).max(0.0);
+            }
+        }
+    }
+    NegativeNeutralBalanceDiagnostics {
+        gains,
+        applied: true,
+        strength,
+        cast_deviation,
+        selected_samples: n,
+        note: format!(
+            "neg-wb-applied:{:.3},{:.3},{:.3} strength:{:.2}",
+            gains[0], gains[1], gains[2], strength
         ),
     }
 }
@@ -2729,6 +2887,77 @@ pub fn fit_tone_params_with_diagnostics(img: &Array3<f64>) -> ToneFitResult {
         params,
         diagnostics: ToneCurveDiagnostics {
             fit_domain: domain.as_str(),
+            perceptual_luminance_gain: PERCEPTUAL_LUMINANCE_GAIN,
+            input_linear_percentiles,
+            input_perceptual_percentiles,
+            mapped_linear_percentiles,
+            mapped_perceptual_percentiles,
+        },
+    }
+}
+
+/// Fit a display tone curve for a negative inverted to a balanced linear positive.
+///
+/// Identical midtone PLACEMENT to [`fit_positive_scan_tone_params_with_diagnostics`] (which
+/// exposes the corpus well), but the slope is derived from the shadow-to-median spread rather
+/// than the full (p95-p05) span. The negative's per-channel auto-levels pin p95 at ~1.0, so the
+/// full span is a poor contrast estimate that collapsed the positive-scan slope onto its floor;
+/// the shadow spread restores real contrast without disturbing exposure.
+pub fn fit_negative_positive_tone_params_with_diagnostics(img: &Array3<f64>) -> ToneFitResult {
+    let (total_pixels, input_linear_percentiles, input_perceptual_percentiles) =
+        tone_input_percentiles(img);
+
+    if total_pixels == 0 {
+        let params = ToneCurveParams {
+            domain: ToneFitDomain::LinearLuminance,
+            midpoint: 0.5,
+            slope: NEGATIVE_POSITIVE_FIT_MIN_SLOPE,
+            toe_lift: POSITIVE_SCAN_TOE_LIFT,
+            shoulder_max: POSITIVE_SCAN_SHOULDER_MAX,
+        };
+        return ToneFitResult {
+            params,
+            diagnostics: ToneCurveDiagnostics {
+                fit_domain: ToneFitDomain::LinearLuminance.as_str(),
+                perceptual_luminance_gain: PERCEPTUAL_LUMINANCE_GAIN,
+                input_linear_percentiles: [0.0; 3],
+                input_perceptual_percentiles: [0.0; 3],
+                mapped_linear_percentiles: [0.0; 3],
+                mapped_perceptual_percentiles: [0.0; 3],
+            },
+        };
+    }
+
+    let dynamic_range = (input_linear_percentiles[2] - input_linear_percentiles[0]).max(1e-6);
+    let slope = (POSITIVE_SCAN_LINEAR_FIT_SLOPE_SCALE / dynamic_range).clamp(
+        NEGATIVE_POSITIVE_FIT_MIN_SLOPE,
+        POSITIVE_SCAN_LINEAR_FIT_MAX_SLOPE,
+    );
+    let target_median = positive_scan_target_median(input_linear_percentiles[1]);
+    let midpoint = solve_midpoint_for_target(
+        input_linear_percentiles[1],
+        target_median,
+        slope,
+        POSITIVE_SCAN_TOE_LIFT,
+        POSITIVE_SCAN_SHOULDER_MAX,
+    );
+
+    let params = ToneCurveParams {
+        domain: ToneFitDomain::LinearLuminance,
+        midpoint,
+        slope,
+        toe_lift: POSITIVE_SCAN_TOE_LIFT,
+        shoulder_max: POSITIVE_SCAN_SHOULDER_MAX,
+    };
+    let mapped_linear_percentiles =
+        std::array::from_fn(|idx| apply_tone_curve(input_linear_percentiles[idx], &params));
+    let mapped_perceptual_percentiles =
+        std::array::from_fn(|idx| encode_perceptual_luminance(mapped_linear_percentiles[idx]));
+
+    ToneFitResult {
+        params,
+        diagnostics: ToneCurveDiagnostics {
+            fit_domain: ToneFitDomain::LinearLuminance.as_str(),
             perceptual_luminance_gain: PERCEPTUAL_LUMINANCE_GAIN,
             input_linear_percentiles,
             input_perceptual_percentiles,

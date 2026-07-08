@@ -1403,7 +1403,7 @@ fn test_pipeline_applies_valid_calibration_profile() {
 }
 
 #[test]
-fn test_negative_auto_reconstructs_colour_via_image_derived_path() {
+fn test_negative_auto_neutral_balances_then_passthrough() {
     let tmp = TempDir::new().unwrap();
     let input_dir = tmp.path().join("input");
     std::fs::create_dir_all(&input_dir).unwrap();
@@ -1450,31 +1450,41 @@ fn test_negative_auto_reconstructs_colour_via_image_derived_path() {
 
     let report = scanstitch::pipeline::run(&cli).unwrap();
 
-    // Default negative auto path inverts to a balanced linear positive as the render INPUT,
-    // then colour-reconstructs it through the image-derived matrix path (with gamut/neutral
-    // safety gates) rather than passing the raw inverted RGB straight through. This removes the
-    // residual scene-dependent casts the old passthrough left in place.
+    // Default negative auto path inverts to a balanced linear positive, applies a conditional
+    // bounded neutral balance to remove the residual scene-dependent midtone cast, then renders
+    // it through the stable, trusted positive-scan colour path. The full image-derived colour
+    // matrix is intentionally not used here (it destabilised on the real corpus).
     let colorspace_phase = report
         .phases
         .iter()
         .find(|p| p.name == "colorspace_mapping")
         .expect("colorspace_mapping phase");
-    assert_ne!(
-        colorspace_phase.metrics["mapping_strategy"],
-        "positive_rgb_passthrough",
-        "default negatives must colour-reconstruct, not pass the inverted RGB through"
-    );
     assert_eq!(
         colorspace_phase.metrics["mapping_strategy"],
-        "image_derived_matrix"
+        "positive_rgb_passthrough"
     );
     assert_eq!(
         colorspace_phase.metrics["render_input_source"],
         "negative_linear_positive"
     );
+    // The density phase records the conditional neutral-balance decision and gains.
+    let density_metrics = &report
+        .phases
+        .iter()
+        .find(|p| p.name == "density_inversion")
+        .expect("density_inversion phase")
+        .metrics;
     assert!(
-        colorspace_phase.metrics["candidate_risk"].is_string(),
-        "reconstruction records a candidate-risk gate decision"
+        density_metrics["neutral_balance_applied"].is_boolean(),
+        "negative render records whether the conditional neutral balance engaged"
+    );
+    assert!(
+        density_metrics["neutral_balance_gains"].is_array(),
+        "negative render records per-channel neutral-balance gains"
+    );
+    assert_eq!(
+        density_metrics["render_path"],
+        "negative_linear_positive_neutral_balanced_passthrough"
     );
 
     // The tone stage records the pre-tone input percentiles that drove auto exposure.

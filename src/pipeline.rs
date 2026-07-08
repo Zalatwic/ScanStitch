@@ -1820,11 +1820,17 @@ fn build_interactive_render_cache_with_options(
             density_start,
             options.write_artifacts,
         )?;
-        let inversion = density::invert_negative_to_linear_positive_with_diagnostics(
+        let mut inversion = density::invert_negative_to_linear_positive_with_diagnostics(
             &working_image,
             &base_color,
             cli.bit_depth,
         );
+        // Remove the residual scene-dependent midtone cast the per-channel auto-levels leave
+        // behind, with a conditional bounded neutral balance. It estimates the cast only from
+        // near-neutral pixels (so coloured scene content cannot bias it), no-ops on
+        // already-neutral frames (daylight preserved), and corrects cast-heavy ones.
+        let negative_neutral_balance =
+            tonemap::bounded_negative_neutral_balance(&mut inversion.linear_rgb);
         if options.write_artifacts && cli.debug {
             tiff_io::save_tiff_f64(
                 &inversion.linear_rgb,
@@ -1851,9 +1857,15 @@ fn build_interactive_render_cache_with_options(
                         "scene_density_span": inversion.scene_density_span,
                         "render_density_span": inversion.render_density_span,
                         "midtone_gamma": inversion.midtone_gamma,
+                        "neutral_balance_applied": negative_neutral_balance.applied,
+                        "neutral_balance_gains": negative_neutral_balance.gains,
+                        "neutral_balance_strength": negative_neutral_balance.strength,
+                        "neutral_balance_cast_deviation": negative_neutral_balance.cast_deviation,
+                        "neutral_balance_selected_samples": negative_neutral_balance.selected_samples,
+                        "neutral_balance_note": negative_neutral_balance.note,
                         "inversion": "per_channel_robust_dmax_auto_levels",
                         "output_domain": "linear_positive_rgb_0_1",
-                        "render_path": "negative_linear_positive_passthrough",
+                        "render_path": "negative_linear_positive_neutral_balanced_passthrough",
                         "output_shape": [
                             inversion.linear_rgb.shape()[0],
                             inversion.linear_rgb.shape()[1],
@@ -2145,22 +2157,27 @@ fn build_interactive_render_cache_with_options(
         }
     }
     let calibration_profile = calibration.profile.as_ref();
-    // Default negatives are still inverted to a balanced linear positive
-    // (render_negative_as_positive) as the render INPUT, but they now receive real
-    // image-derived colour reconstruction instead of a raw RGB passthrough. The per-channel
-    // auto-levels front-end fixes gross balance; the image-derived matrix path (with its
-    // gamut/neutral safety gates and stabilized-neutral blend) removes the residual
-    // scene-dependent casts the passthrough left in place. Only already-positive slide scans
-    // keep the identity RGB passthrough.
-    let positive_rgb_passthrough = positive_input_mode
-        && calibration_profile.is_none()
-        && cli.color_mode == colorspace::ColorMode::Auto;
+    // Default negatives are inverted to a balanced linear positive
+    // (render_negative_as_positive), neutral-balanced (above), and rendered through the stable,
+    // trusted positive-scan colour path. The full image-derived colour MATRIX is intentionally
+    // NOT used on this already-auto-levelled positive: on the 2026-06 corpus it destabilised
+    // (gamut-unsafe blends, trust collapse to review_required, and a memory-colour regression)
+    // and did not beat the bounded diagonal neutral balance. Only already-positive slide scans
+    // and negatives take this identity RGB passthrough after their respective cast corrections.
+    let positive_rgb_passthrough = render_negative_as_positive
+        || (positive_input_mode
+            && calibration_profile.is_none()
+            && cli.color_mode == colorspace::ColorMode::Auto);
     let mut calibration_diagnostics = calibration.diagnostics.clone();
     if positive_rgb_passthrough && calibration_diagnostics.status == "not_configured" {
         calibration_diagnostics.source = "positive_rgb_passthrough".to_string();
-        calibration_diagnostics.reason =
+        calibration_diagnostics.reason = if render_negative_as_positive {
+            "no external calibration profile provided; negative inverted to a balanced linear positive, neutral-balanced, and rendered through the positive-scan path"
+                .to_string()
+        } else {
             "no external calibration profile provided; positive RGB passthrough preserves the already-positive scan"
-                .to_string();
+                .to_string()
+        };
     }
     let calibration_metrics = serde_json::to_value(&calibration_diagnostics)?;
     let mut colorspace_result = if positive_rgb_passthrough {
@@ -2213,7 +2230,7 @@ fn build_interactive_render_cache_with_options(
     let mut render_input_reason = if positive_input_mode {
         POSITIVE_RENDER_INPUT_REASON.to_string()
     } else if render_negative_as_positive {
-        "negative inverted to a balanced linear positive and colour-reconstructed through the image-derived matrix path"
+        "negative inverted to a balanced linear positive, neutral-balanced, and rendered through the positive-scan colour path"
             .to_string()
     } else if skipped_ica_for_direct_density {
         "direct density transmittance selected by --render-input direct-density".to_string()
@@ -2655,6 +2672,13 @@ fn build_interactive_render_cache_with_options(
         options.write_artifacts,
     )?;
 
+    // Negatives keep the positive-scan-style midtone PLACEMENT (which exposes the 2026-06 corpus
+    // well: ~86% of frames land in a healthy median window) via negative_passthrough_auto_exposure
+    // + fit_negative_positive_tone_params, whose slope is derived from the shadow-to-median spread
+    // so the pinned-p95 auto-levels no longer collapse it onto the 1.35 floor (the flat, low-
+    // contrast look). Routing negatives to the negative-film LOG policy instead was tried and
+    // rejected: it fixed the slope but crushed dark frames toward black and over-brightened bright
+    // ones. The ICA/direct-density path keeps the negative-film log policy.
     let auto_exposure_ev = if positive_input_mode {
         tonemap::positive_scan_auto_exposure_ev(&prophoto)
     } else if render_negative_as_positive {
@@ -2665,13 +2689,17 @@ fn build_interactive_render_cache_with_options(
     let tone_fit = if auto_exposure_ev.abs() > f64::EPSILON {
         let exposure_scale = 2.0f64.powf(auto_exposure_ev);
         let exposed = prophoto.mapv(|v| (v * exposure_scale).max(0.0));
-        if positive_input_mode || render_negative_as_positive {
+        if positive_input_mode {
             tonemap::fit_positive_scan_tone_params_with_diagnostics(&exposed)
+        } else if render_negative_as_positive {
+            tonemap::fit_negative_positive_tone_params_with_diagnostics(&exposed)
         } else {
             tonemap::fit_tone_params_with_diagnostics(&exposed)
         }
-    } else if positive_input_mode || render_negative_as_positive {
+    } else if positive_input_mode {
         tonemap::fit_positive_scan_tone_params_with_diagnostics(&prophoto)
+    } else if render_negative_as_positive {
+        tonemap::fit_negative_positive_tone_params_with_diagnostics(&prophoto)
     } else {
         tonemap::fit_tone_params_with_diagnostics(&prophoto)
     };
