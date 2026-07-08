@@ -1403,7 +1403,7 @@ fn test_pipeline_applies_valid_calibration_profile() {
 }
 
 #[test]
-fn test_negative_auto_renders_through_positive_passthrough_path() {
+fn test_negative_auto_reconstructs_colour_via_image_derived_path() {
     let tmp = TempDir::new().unwrap();
     let input_dir = tmp.path().join("input");
     std::fs::create_dir_all(&input_dir).unwrap();
@@ -1450,25 +1450,31 @@ fn test_negative_auto_renders_through_positive_passthrough_path() {
 
     let report = scanstitch::pipeline::run(&cli).unwrap();
 
-    // Default negative auto path now inverts to a balanced linear positive and renders it
-    // through the proven positive-scan path: a stable transform, no per-frame image-derived
-    // colour matrix and no desaturating neutral blend.
+    // Default negative auto path inverts to a balanced linear positive as the render INPUT,
+    // then colour-reconstructs it through the image-derived matrix path (with gamut/neutral
+    // safety gates) rather than passing the raw inverted RGB straight through. This removes the
+    // residual scene-dependent casts the old passthrough left in place.
     let colorspace_phase = report
         .phases
         .iter()
         .find(|p| p.name == "colorspace_mapping")
         .expect("colorspace_mapping phase");
+    assert_ne!(
+        colorspace_phase.metrics["mapping_strategy"],
+        "positive_rgb_passthrough",
+        "default negatives must colour-reconstruct, not pass the inverted RGB through"
+    );
     assert_eq!(
         colorspace_phase.metrics["mapping_strategy"],
-        "positive_rgb_passthrough"
+        "image_derived_matrix"
     );
     assert_eq!(
         colorspace_phase.metrics["render_input_source"],
         "negative_linear_positive"
     );
-    assert_eq!(
-        colorspace_phase.metrics["negative_passthrough_chroma_trim"], 0.95,
-        "negative passthrough applies a gentle scene-referred chroma trim"
+    assert!(
+        colorspace_phase.metrics["candidate_risk"].is_string(),
+        "reconstruction records a candidate-risk gate decision"
     );
 
     // The tone stage records the pre-tone input percentiles that drove auto exposure.

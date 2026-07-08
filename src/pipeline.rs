@@ -2145,20 +2145,22 @@ fn build_interactive_render_cache_with_options(
         }
     }
     let calibration_profile = calibration.profile.as_ref();
-    let positive_rgb_passthrough = render_negative_as_positive
-        || (positive_input_mode
-            && calibration_profile.is_none()
-            && cli.color_mode == colorspace::ColorMode::Auto);
+    // Default negatives are still inverted to a balanced linear positive
+    // (render_negative_as_positive) as the render INPUT, but they now receive real
+    // image-derived colour reconstruction instead of a raw RGB passthrough. The per-channel
+    // auto-levels front-end fixes gross balance; the image-derived matrix path (with its
+    // gamut/neutral safety gates and stabilized-neutral blend) removes the residual
+    // scene-dependent casts the passthrough left in place. Only already-positive slide scans
+    // keep the identity RGB passthrough.
+    let positive_rgb_passthrough = positive_input_mode
+        && calibration_profile.is_none()
+        && cli.color_mode == colorspace::ColorMode::Auto;
     let mut calibration_diagnostics = calibration.diagnostics.clone();
     if positive_rgb_passthrough && calibration_diagnostics.status == "not_configured" {
         calibration_diagnostics.source = "positive_rgb_passthrough".to_string();
-        calibration_diagnostics.reason = if render_negative_as_positive {
-            "no external calibration profile provided; negative inverted to a balanced linear positive and rendered through the positive-scan path"
-                .to_string()
-        } else {
+        calibration_diagnostics.reason =
             "no external calibration profile provided; positive RGB passthrough preserves the already-positive scan"
-                .to_string()
-        };
+                .to_string();
     }
     let calibration_metrics = serde_json::to_value(&calibration_diagnostics)?;
     let mut colorspace_result = if positive_rgb_passthrough {
@@ -2211,7 +2213,7 @@ fn build_interactive_render_cache_with_options(
     let mut render_input_reason = if positive_input_mode {
         POSITIVE_RENDER_INPUT_REASON.to_string()
     } else if render_negative_as_positive {
-        "negative inverted to a balanced linear positive and rendered through the positive-scan colour path"
+        "negative inverted to a balanced linear positive and colour-reconstructed through the image-derived matrix path"
             .to_string()
     } else if skipped_ica_for_direct_density {
         "direct density transmittance selected by --render-input direct-density".to_string()
