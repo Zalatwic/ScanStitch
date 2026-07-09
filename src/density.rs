@@ -520,11 +520,27 @@ pub fn invert_negative_to_linear_positive_with_diagnostics(
         )
         .min(LINEAR_POSITIVE_MAX_SCENE_DENSITY_SPAN)
     });
-    // The scene's own density span sets the output contrast range: each channel is
-    // auto-levelled to [0, 1] (the white balance), then stretched back to the widest
-    // channel's span. The stretch is channel-uniform, so neutrality is preserved, while a
-    // contrasty outdoor scene keeps its deep blacks and a flat interior stays gentle.
-    let scene_density_span = robust_d_max
+    // Black point: a robust LOW density percentile, not the film base (d = 0). Low-key frames
+    // (dusk, night, deep interiors) whose base sits a touch dark record scene shadows CLEARER
+    // than base (d < 0); anchoring the black point at d = 0 pushed those pixels past the output
+    // black point and crushed them (the 2026-06 corpus dusk/lake/party frames). Anchoring at the
+    // actual dark percentile keeps their shadow DETAIL instead of clamping it flat. A
+    // well-exposed frame records robust_d_min ~ 0, so its auto-levels are unchanged.
+    let robust_d_min: [f64; 3] = std::array::from_fn(|c| {
+        percentile_from_histogram(
+            &density_hist[c],
+            density_min[c],
+            density_max[c],
+            1.0 - DENSITY_DMAX_PERCENTILE,
+        )
+        .min(robust_d_max[c])
+    });
+    // Each channel's ACTUAL dynamic range (white point minus black point) is auto-levelled to
+    // [0, 1] (the white balance) and sets the scene's output contrast range. Neutrality is
+    // preserved because every channel maps its own [black, white] anchors to the same [0, 1].
+    let channel_span: [f64; 3] =
+        std::array::from_fn(|c| (robust_d_max[c] - robust_d_min[c]).max(EPSILON_T));
+    let scene_density_span = channel_span
         .iter()
         .copied()
         .filter(|value| value.is_finite())
@@ -535,9 +551,9 @@ pub fn invert_negative_to_linear_positive_with_diagnostics(
     // bounded so a noisy sliver of signal is not amplified into a cast.
     let min_channel_scale = scene_density_span / LINEAR_POSITIVE_MAX_CHANNEL_GAIN_RATIO;
     let channel_scale: [f64; 3] =
-        std::array::from_fn(|c| robust_d_max[c].max(min_channel_scale).max(EPSILON_T));
+        std::array::from_fn(|c| channel_span[c].max(min_channel_scale).max(EPSILON_T));
     let channel_gain_bounded: [bool; 3] =
-        std::array::from_fn(|c| channel_scale[c] > robust_d_max[c] + 1e-12);
+        std::array::from_fn(|c| channel_scale[c] > channel_span[c] + 1e-12);
     // Thin negatives are stretched up to a print-like minimum output contrast.
     let render_density_span = scene_density_span.clamp(
         LINEAR_POSITIVE_MIN_RENDER_DENSITY_SPAN,
