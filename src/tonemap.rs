@@ -151,8 +151,13 @@ const NEG_NEUTRAL_WB_MIN_SAMPLES: usize = 256;
 const NEG_NEUTRAL_WB_DEADZONE: f64 = 0.04;
 /// Correction strength ramps linearly to full between the deadzone and this deviation.
 const NEG_NEUTRAL_WB_FULL_DEVIATION: f64 = 0.12;
-const NEG_NEUTRAL_WB_MIN_GAIN: f64 = 0.80;
-const NEG_NEUTRAL_WB_MAX_GAIN: f64 = 1.30;
+// Tightened from 0.80/1.30. The correction is deliberately conservative: on artificial-light
+// scenes (party/tungsten/sauna) the low-saturation "neutral" pixels are legitimately tinted by
+// the light, so a large correction swings them into the opposite cast (green/yellow). Bounding
+// the per-channel gain near +/-20% keeps gross casts corrected while leaving scene lighting
+// mostly intact.
+const NEG_NEUTRAL_WB_MIN_GAIN: f64 = 0.84;
+const NEG_NEUTRAL_WB_MAX_GAIN: f64 = 1.20;
 const NEG_NEUTRAL_WB_CLIP_GUARD_PERCENTILE: f64 = 0.9995;
 const ADAPTIVE_VIBRANCE_MIN_DIMENSION: usize = 15;
 const ADAPTIVE_VIBRANCE_AMOUNT: f64 = 0.10;
@@ -933,7 +938,7 @@ pub fn bounded_negative_neutral_balance(
                 continue;
             }
             let lum = linear_luminance(rgb[0], rgb[1], rgb[2]);
-            if lum < NEG_NEUTRAL_WB_LUM_LOW || lum > NEG_NEUTRAL_WB_LUM_HIGH {
+            if !(NEG_NEUTRAL_WB_LUM_LOW..=NEG_NEUTRAL_WB_LUM_HIGH).contains(&lum) {
                 continue;
             }
             let mx = rgb[0].max(rgb[1]).max(rgb[2]);
