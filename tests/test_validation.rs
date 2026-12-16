@@ -11897,6 +11897,7 @@ fn write_fixture_suite_tracked_baseline(
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),

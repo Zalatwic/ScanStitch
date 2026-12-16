@@ -61,7 +61,8 @@ scanstitch negative.tiff -o output/ --grain-reduction on --grain-strength 0.6 --
 | `--roll-profile` | none | Optional roll correction/profile ID selected from the calibration library |
 | `--film-stock` | none | Optional film-stock label used to rank film evidence and reject mismatched roll profiles |
 | `--color-mode` | auto | Color mapping mode: auto / calibrated / image-derived / neutral |
-| `--render-input` | auto | Negative-mode render input: auto / ica / direct-density. `--input-mode positive --render-input ica` is rejected. |
+| `--render-input` | auto | Negative-mode render input: auto / ica / direct-density / linear-positive. `linear-positive` is an opt-in alternative that auto-levels each channel, applies a bounded neutral balance, and renders through the positive-scan path; it cannot be combined with calibration inputs or a non-auto `--color-mode`. Positive input rejects `ica` and `linear-positive`. |
+| `--positive-wb` | off | Opt-in bounded highlight-neutral white balance (`auto`) for uncalibrated positive scans with scanner or age casts. Replaces the automatic technical white balance. Leave off for infrared or cross-processed stock. |
 | `--render-intent` | modern-clean | Finished-render intent: modern-clean / natural-neutral / film-faithful |
 | `--quality-mode` | perfect | Quality/throughput mode: perfect / balanced / fast. Perfect writes master and review artifacts by default. |
 | `--deskew` | auto | Absolute deskew policy: evidence-gated single-scan auto / explicit manual / off. |

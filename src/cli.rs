@@ -11,6 +11,9 @@ pub enum RenderInputMode {
     Ica,
     /// Use the film-base-corrected direct density image for the render input.
     DirectDensity,
+    /// Invert the negative to a balanced linear positive (per-channel robust auto-levels plus a
+    /// bounded neutral balance) and render it through the positive-scan colour and tone path.
+    LinearPositive,
 }
 
 impl RenderInputMode {
@@ -19,6 +22,7 @@ impl RenderInputMode {
             RenderInputMode::Auto => "auto",
             RenderInputMode::Ica => "ica",
             RenderInputMode::DirectDensity => "direct-density",
+            RenderInputMode::LinearPositive => "linear-positive",
         }
     }
 }
@@ -38,6 +42,26 @@ impl InputMode {
         match self {
             InputMode::Negative => "negative",
             InputMode::Positive => "positive",
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+#[clap(rename_all = "kebab-case")]
+pub enum PositiveWbMode {
+    /// Bounded highlight-neutral white balance (with midtone follow-up) on positive
+    /// passthrough renders. Corrects scanner/age casts on ordinary slides.
+    Auto,
+    /// No automatic white balance. Required for intentional looks the statistics cannot
+    /// recognise — infrared/false-colour stock, cross-processing — which auto would wash.
+    Off,
+}
+
+impl PositiveWbMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PositiveWbMode::Auto => "auto",
+            PositiveWbMode::Off => "off",
         }
     }
 }
@@ -398,13 +422,19 @@ pub struct Cli {
     #[arg(long, value_enum, default_value = "auto")]
     pub color_mode: ColorMode,
 
-    /// Render input selection: auto, ica, or direct-density.
+    /// Render input selection: auto, ica, direct-density, or linear-positive.
     #[arg(long, value_enum, default_value = "auto")]
     pub render_input: RenderInputMode,
 
     /// Input scan mode: negative film or already-positive RGB.
     #[arg(long, value_enum, default_value = "negative")]
     pub input_mode: InputMode,
+
+    /// Optional highlight-neutral white balance for uncalibrated positive scans. "auto" replaces
+    /// the automatic technical white balance with a bounded highlight/midtone correction for
+    /// scanner or age casts. Leave "off" for false-colour or cross-processed stock.
+    #[arg(long, value_enum, default_value = "off")]
+    pub positive_wb: PositiveWbMode,
 
     /// Finished-render intent.
     #[arg(long, value_enum, default_value = "modern-clean")]
@@ -480,6 +510,22 @@ impl Cli {
         if self.input_mode == InputMode::Positive && self.render_input == RenderInputMode::Ica {
             return Err("--input-mode positive cannot be used with --render-input ica because ICA requires density-inverted negative-film data".to_string());
         }
+        if self.render_input == RenderInputMode::LinearPositive {
+            if self.input_mode == InputMode::Positive {
+                return Err("--input-mode positive cannot be used with --render-input linear-positive because the scan is already positive".to_string());
+            }
+            if self.color_mode != ColorMode::Auto
+                || self.calibration_profile.is_some()
+                || self.calibration_library.is_some()
+                || self.scanner_profile.is_some()
+                || self.roll_profile.is_some()
+            {
+                return Err("--render-input linear-positive cannot be combined with calibration inputs or a non-auto --color-mode because its per-channel auto-levels are not calibrated colour".to_string());
+            }
+        }
+        if self.positive_wb == PositiveWbMode::Auto && self.input_mode != InputMode::Positive {
+            return Err("--positive-wb auto requires --input-mode positive".to_string());
+        }
         if !self.grain.grain_strength.is_finite()
             || !(0.0..=1.0).contains(&self.grain.grain_strength)
         {
@@ -553,6 +599,50 @@ mod tests {
             cli.validate().unwrap_err(),
             "at least one input scan is required"
         );
+    }
+
+    #[test]
+    fn linear_positive_and_positive_wb_are_opt_in_and_validated() {
+        let default = Cli::try_parse_from(["scanstitch", "single.tiff"]).unwrap();
+        assert_eq!(default.render_input, RenderInputMode::Auto);
+        assert_eq!(default.positive_wb, PositiveWbMode::Off);
+
+        let parse = |extra: &[&str]| {
+            let mut args = vec!["scanstitch", "single.tiff"];
+            args.extend_from_slice(extra);
+            Cli::try_parse_from(args).unwrap()
+        };
+        assert!(parse(&["--render-input", "linear-positive"])
+            .validate()
+            .is_ok());
+        assert!(
+            parse(&["--input-mode", "positive", "--positive-wb", "auto"])
+                .validate()
+                .is_ok()
+        );
+        for rejected in [
+            &[
+                "--render-input",
+                "linear-positive",
+                "--input-mode",
+                "positive",
+            ][..],
+            &[
+                "--render-input",
+                "linear-positive",
+                "--color-mode",
+                "neutral",
+            ][..],
+            &[
+                "--render-input",
+                "linear-positive",
+                "--calibration-profile",
+                "p.json",
+            ][..],
+            &["--positive-wb", "auto"][..],
+        ] {
+            assert!(parse(rejected).validate().is_err(), "{rejected:?}");
+        }
     }
 
     #[test]

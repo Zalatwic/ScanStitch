@@ -3,7 +3,8 @@ use image::{Rgb, RgbImage};
 use ndarray::Array3;
 use scanstitch::cli::{
     Cli as PipelineCli, DeskewMode, GeometryArgs, GrainReductionArgs, GrainReductionMode,
-    InputMode, OrientationCorrection, QualityMode, RenderInputMode, RenderIntent, WhiteBalanceArgs,
+    InputMode, OrientationCorrection, PositiveWbMode, QualityMode, RenderInputMode, RenderIntent,
+    WhiteBalanceArgs,
 };
 use scanstitch::colorspace::ColorMode;
 use scanstitch::report::PipelineReport;
@@ -1969,6 +1970,7 @@ fn run_roll_suite_child(cli: &ValidationCli) -> Result<(), Box<dyn std::error::E
         color_mode: cli.color_mode,
         render_input: cli.render_input,
         input_mode: cli.input_mode,
+        positive_wb: PositiveWbMode::Off,
         render_intent: cli.render_intent,
         quality_mode: cli.quality_mode,
         white_balance: cli.white_balance,
@@ -2599,6 +2601,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             color_mode: cli.color_mode,
             render_input: cli.render_input,
             input_mode,
+            positive_wb: PositiveWbMode::Off,
             render_intent: cli.render_intent,
             quality_mode: cli.quality_mode,
             white_balance: cli.white_balance,
@@ -12295,6 +12298,7 @@ fn run_roll_suite_entry(
         color_mode: cli.color_mode,
         render_input: roll_suite_render_input(cli.input_mode, cli.render_input),
         input_mode: cli.input_mode,
+        positive_wb: PositiveWbMode::Off,
         render_intent: cli.render_intent,
         quality_mode: cli.quality_mode,
         white_balance: cli.white_balance,
@@ -14275,6 +14279,7 @@ fn run_fixture_suite_entry(
         color_mode: cli.color_mode,
         render_input: cli.render_input,
         input_mode,
+        positive_wb: PositiveWbMode::Off,
         render_intent: cli.render_intent,
         quality_mode: cli.quality_mode,
         white_balance: cli.white_balance,

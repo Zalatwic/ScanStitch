@@ -1,7 +1,9 @@
 use crate::atomic_file;
 use crate::base_detect;
 use crate::border;
-use crate::cli::{Cli, DeskewMode, InputMode, RenderInputMode};
+use crate::cli::{
+    Cli, DeskewMode, InputMode, PositiveWbMode, RenderInputMode, TechnicalWhiteBalanceMode,
+};
 use crate::color_calibration;
 use crate::colorspace;
 use crate::density;
@@ -33,6 +35,7 @@ const TONE_OUTPUT_MIN_RENDER_RANGE: f64 = 0.002;
 const TONE_OUTPUT_MIN_RANGE_RETENTION_RATIO: f64 = 0.08;
 const TONE_OUTPUT_MAX_CATASTROPHIC_CHANNEL_CLIP_RATIO: f64 = 0.50;
 const POSITIVE_RENDER_INPUT_SOURCE: &str = "positive_scan_rgb";
+const LINEAR_POSITIVE_RENDER_INPUT_SOURCE: &str = "negative_linear_positive";
 const POSITIVE_RENDER_INPUT_REASON: &str =
     "already-positive input normalized without density inversion";
 
@@ -459,6 +462,15 @@ fn negative_reconstruction_color_evidence(
             false,
             "not_applicable_positive_input",
             "not_evaluated_positive_input",
+        );
+    }
+
+    if render_input_source == LINEAR_POSITIVE_RENDER_INPUT_SOURCE {
+        return (
+            Some(0.0),
+            false,
+            "review_required_unmeasured_negative_response",
+            "linear_positive_auto_levels_lack_held_out_physical_validation",
         );
     }
 
@@ -3766,6 +3778,10 @@ fn build_interactive_render_cache_with_options(
     let mut negative_density_phase_confidence: Option<f64> = None;
     let mut direct_density_response_candidates = serde_json::Value::Null;
     let mut direct_density_reconstruction_diagnostics = serde_json::Value::Null;
+    // Opt-in negative path: invert to a balanced linear positive and render it through the
+    // positive-scan colour and tone path. `Cli::validate` rejects calibrated combinations.
+    let render_negative_as_positive =
+        !positive_input_mode && cli.render_input == RenderInputMode::LinearPositive;
     let (mut transmittance, skipped_ica_for_direct_density) = if positive_input_mode {
         let density_start = Instant::now();
         let positive_rgb =
@@ -3832,6 +3848,118 @@ fn build_interactive_render_cache_with_options(
             options.write_artifacts,
         )?;
         (positive_rgb, false)
+    } else if render_negative_as_positive {
+        let density_start = Instant::now();
+        let base_color = require_pipeline_state(
+            base_color_for_negative,
+            &mut report,
+            &cli.output_dir,
+            "density_inversion",
+            "negative input mode reached density inversion without a film-base color",
+            density_start,
+            options.write_artifacts,
+        )?;
+        let mut inversion = density::invert_negative_to_linear_positive_with_diagnostics(
+            &working_image,
+            &base_color,
+            working_bit_depth,
+        );
+        // Remove the residual scene-dependent midtone cast the per-channel auto-levels leave
+        // behind, with a conditional bounded neutral balance. It estimates the cast only from
+        // near-neutral pixels (so coloured scene content cannot bias it), no-ops on
+        // already-neutral frames (daylight preserved), and corrects cast-heavy ones.
+        let negative_neutral_balance =
+            tonemap::bounded_negative_neutral_balance(&mut inversion.linear_rgb);
+        if options.write_artifacts && cli.debug {
+            tiff_io::save_tiff_f64(
+                &inversion.linear_rgb,
+                &cli.output_dir.join("phase3_linear_positive.tiff"),
+            )?;
+        }
+        record_phase(
+            &mut report,
+            &cli.output_dir,
+            {
+                let mut phase = PhaseReport::ok(
+                    "density_inversion",
+                    0.0,
+                    serde_json::json!({
+                        "skipped": false,
+                        "operation_status": "review_required_unmeasured_linear_positive_response",
+                        "evidence_evaluated": false,
+                        "negative_response_model_evidence_evaluated": false,
+                        "film_base_evidence_confidence": base_confidence,
+                        "negative_response_model_confidence": 0.0,
+                        "confidence_basis": "minimum_film_base_and_negative_response_model_evidence",
+                        "negative_response_confidence_basis": "per_channel_auto_levels_have_no_measured_film_response",
+                        "confidence_definition": "per-channel auto-levels are an appearance-driven inversion without measured film-response evidence, so physical confidence is zero",
+                        "runtime_coverage_validation": "not applicable without a measured response curve",
+                        "input_mode": cli.input_mode.as_str(),
+                        "base_color": base_color,
+                        "base_estimate_source": base_estimate_source_for_negative,
+                        "bit_depth": working_bit_depth,
+                        "base_transmittance": inversion.base_transmittance,
+                        "base_density": inversion.base_density,
+                        "robust_d_max": inversion.robust_d_max,
+                        "channel_scale": inversion.channel_scale,
+                        "scene_density_span": inversion.scene_density_span,
+                        "render_density_span": inversion.render_density_span,
+                        "midtone_gamma": inversion.midtone_gamma,
+                        "neutral_balance_applied": negative_neutral_balance.applied,
+                        "neutral_balance_gains": negative_neutral_balance.gains,
+                        "neutral_balance_strength": negative_neutral_balance.strength,
+                        "neutral_balance_cast_deviation": negative_neutral_balance.cast_deviation,
+                        "neutral_balance_selected_samples": negative_neutral_balance.selected_samples,
+                        "neutral_balance_note": negative_neutral_balance.note,
+                        "inversion": "per_channel_robust_dmax_auto_levels",
+                        "output_domain": "linear_positive_rgb_0_1",
+                        "render_path": "negative_linear_positive_neutral_balanced_passthrough",
+                        "output_shape": [
+                            inversion.linear_rgb.shape()[0],
+                            inversion.linear_rgb.shape()[1],
+                        ],
+                    }),
+                );
+                apply_downstream_base_confidence_limit(&mut phase, base_confidence);
+                if base_confidence < BASE_CONFIDENCE_WARN {
+                    phase.warnings.push(format!(
+                        "density inversion proceeded with low base confidence ({:.3})",
+                        base_confidence
+                    ));
+                }
+                phase
+            },
+            density_start,
+            options.write_artifacts,
+        )?;
+        drop(working_image);
+
+        let ica_start = Instant::now();
+        record_phase(
+            &mut report,
+            &cli.output_dir,
+            PhaseReport::ok(
+                "fastica",
+                0.0,
+                serde_json::json!({
+                    "skipped": true,
+                    "operation_status": "not_evaluated_linear_positive_route",
+                    "evidence_evaluated": false,
+                    "confidence_basis": "not_evaluated_user_selected_alternate_route",
+                    "input_mode": cli.input_mode.as_str(),
+                    "reason": "skipped because --render-input linear-positive was selected",
+                    "converged": serde_json::Value::Null,
+                    "iterations": serde_json::Value::Null,
+                    "permutation": serde_json::Value::Null,
+                    "signs": serde_json::Value::Null,
+                    "normalization": serde_json::Value::Null,
+                    "sign_resolution": "not run",
+                }),
+            ),
+            ica_start,
+            options.write_artifacts,
+        )?;
+        (inversion.linear_rgb, false)
     } else {
         let density_start = Instant::now();
         let base_color = require_pipeline_state(
@@ -4202,14 +4330,22 @@ fn build_interactive_render_cache_with_options(
         }
     }
     let calibration_profile = calibration.profile.as_ref();
-    let positive_rgb_passthrough = positive_input_mode
-        && calibration_profile.is_none()
-        && cli.color_mode == colorspace::ColorMode::Auto;
+    // The image-derived colour matrix is intentionally not used on the auto-levelled linear
+    // positive: on the 2026-06 corpus it produced gamut-unsafe blends and a memory-colour
+    // regression, and did not beat the bounded diagonal neutral balance.
+    let positive_rgb_passthrough = render_negative_as_positive
+        || (positive_input_mode
+            && calibration_profile.is_none()
+            && cli.color_mode == colorspace::ColorMode::Auto);
     let mut calibration_diagnostics = calibration.diagnostics.clone();
     if positive_rgb_passthrough && calibration_diagnostics.status == "not_configured" {
         if embedded_icc_transform_applied {
             calibration_diagnostics.source = "embedded_icc_profile".to_string();
             calibration_diagnostics.reason = "no external calibration model was configured; the embedded ICC source profile nevertheless established the positive input color space and was transformed into linear ProPhoto RGB D50"
+                .to_string();
+        } else if render_negative_as_positive {
+            calibration_diagnostics.source = "positive_rgb_passthrough".to_string();
+            calibration_diagnostics.reason = "no external calibration profile was provided; the negative was inverted to a balanced linear positive and rendered through the positive-scan path"
                 .to_string();
         } else {
             calibration_diagnostics.source = "positive_rgb_passthrough".to_string();
@@ -4247,11 +4383,12 @@ fn build_interactive_render_cache_with_options(
     };
     let selected_input_candidate_metrics =
         colorspace_candidate_metrics_json(&colorspace_result.diagnostics);
-    let ica_candidate_metrics = if positive_input_mode || skipped_ica_for_direct_density {
-        serde_json::Value::Null
-    } else {
-        selected_input_candidate_metrics.clone()
-    };
+    let ica_candidate_metrics =
+        if positive_input_mode || render_negative_as_positive || skipped_ica_for_direct_density {
+            serde_json::Value::Null
+        } else {
+            selected_input_candidate_metrics.clone()
+        };
     let mut direct_density_candidate_evaluated =
         !positive_input_mode && skipped_ica_for_direct_density;
     let mut direct_density_candidate_metrics =
@@ -4262,6 +4399,8 @@ fn build_interactive_render_cache_with_options(
         };
     let mut render_input_source = if positive_input_mode {
         POSITIVE_RENDER_INPUT_SOURCE
+    } else if render_negative_as_positive {
+        LINEAR_POSITIVE_RENDER_INPUT_SOURCE
     } else if skipped_ica_for_direct_density {
         "direct_density_transmittance"
     } else {
@@ -4274,6 +4413,9 @@ fn build_interactive_render_cache_with_options(
         } else {
             POSITIVE_RENDER_INPUT_REASON.to_string()
         }
+    } else if render_negative_as_positive {
+        "negative inverted to a balanced linear positive selected by --render-input linear-positive"
+            .to_string()
     } else if skipped_ica_for_direct_density {
         "direct density transmittance selected by --render-input direct-density".to_string()
     } else {
@@ -4308,6 +4450,7 @@ fn build_interactive_render_cache_with_options(
             }
             RenderInputMode::DirectDensity => false,
             RenderInputMode::Ica => false,
+            RenderInputMode::LinearPositive => false,
         };
     if should_evaluate_direct_density {
         let positive = require_pipeline_state_ref(
@@ -4394,6 +4537,7 @@ fn build_interactive_render_cache_with_options(
                 )
             }
             RenderInputMode::Ica => None,
+            RenderInputMode::LinearPositive => None,
         };
 
         if let Some(reason) = direct_selection_reason {
@@ -4429,6 +4573,12 @@ fn build_interactive_render_cache_with_options(
                     .unwrap_or(
                         "negative-response reconstruction diagnostics were unavailable; review is required",
                     )
+                    .to_string(),
+            )
+        } else if render_negative_as_positive {
+            (
+                true,
+                "linear-positive inversion uses per-channel auto-levels, not a scanner/film response measured against held-out reference patches"
                     .to_string(),
             )
         } else {
@@ -4472,11 +4622,23 @@ fn build_interactive_render_cache_with_options(
     } else {
         let reason = if positive_input_mode {
             "selected render input is already-positive RGB"
+        } else if render_negative_as_positive {
+            "selected render input is a balanced linear positive inverted from the negative"
         } else {
             "selected render input already uses direct-density transmittance"
         };
         tonemap::SceneReferredDetailFusionDiagnostics::disabled(reason)
     };
+    if render_negative_as_positive {
+        // Per-channel auto-levels run slightly hotter than slide scans (user-tuned trim).
+        tonemap::apply_scene_chroma_trim(&mut prophoto, tonemap::NEGATIVE_PASSTHROUGH_CHROMA_TRIM);
+    }
+    // Opt-in correction for scanner/age casts on slides. It is off by default because its
+    // statistics cannot distinguish an intentional false-colour look from a cast.
+    let highlight_neutral_wb = (positive_input_mode
+        && positive_rgb_passthrough
+        && cli.positive_wb == PositiveWbMode::Auto)
+        .then(|| tonemap::bounded_highlight_neutral_wb(&mut prophoto));
     let mut color_candidate_comparison_artifact: Option<String> = None;
     let mut gamut_clipping_map_artifact: Option<String> = None;
     let mut gamut_clipping_map_diagnostics = serde_json::Value::Null;
@@ -4526,6 +4688,8 @@ fn build_interactive_render_cache_with_options(
                 } else {
                     "unprofiled_positive_scan_rgb"
                 }
+            } else if render_negative_as_positive {
+                "linear_positive_from_negative_auto_levels"
             } else {
                 "linear_transmittance"
             }),
@@ -4549,6 +4713,35 @@ fn build_interactive_render_cache_with_options(
         metrics.insert(
             "render_input_mode".to_string(),
             serde_json::json!(cli.render_input.as_str()),
+        );
+        metrics.insert(
+            "negative_passthrough_chroma_trim".to_string(),
+            serde_json::json!(
+                render_negative_as_positive.then_some(tonemap::NEGATIVE_PASSTHROUGH_CHROMA_TRIM)
+            ),
+        );
+        metrics.insert(
+            "highlight_neutral_wb".to_string(),
+            match &highlight_neutral_wb {
+                Some(wb) => serde_json::json!({
+                    "mode": cli.positive_wb.as_str(),
+                    "applied": wb.applied,
+                    "gains": wb.gains,
+                    "midtone_gamma": wb.midtone_gamma,
+                    "selected_samples": wb.selected_samples,
+                    "note": wb.note,
+                }),
+                None if positive_input_mode => serde_json::json!({
+                    "mode": cli.positive_wb.as_str(),
+                    "applied": false,
+                    "note": if cli.positive_wb == PositiveWbMode::Off {
+                        "disabled by --positive-wb off"
+                    } else {
+                        "not applied because an explicit colour model is in use"
+                    },
+                }),
+                None => serde_json::Value::Null,
+            },
         );
         metrics.insert(
             "render_intent".to_string(),
@@ -4887,8 +5080,29 @@ fn build_interactive_render_cache_with_options(
     )?;
 
     let white_balance_start = Instant::now();
-    let technical_white_balance =
-        white_balance::apply_technical_white_balance(prophoto, &cli.white_balance);
+    // The opt-in balances above already remove the estimated cast, so the automatic technical
+    // estimate steps aside instead of correcting twice. Manual settings stay authoritative.
+    let automatic_white_balance_superseded_by =
+        if cli.white_balance.technical_white_balance != TechnicalWhiteBalanceMode::Auto {
+            None
+        } else if render_negative_as_positive {
+            Some("--render-input linear-positive")
+        } else if highlight_neutral_wb.is_some() {
+            Some("--positive-wb auto")
+        } else {
+            None
+        };
+    let mut technical_white_balance_settings = cli.white_balance;
+    if automatic_white_balance_superseded_by.is_some() {
+        technical_white_balance_settings.technical_white_balance = TechnicalWhiteBalanceMode::Off;
+    }
+    let mut technical_white_balance =
+        white_balance::apply_technical_white_balance(prophoto, &technical_white_balance_settings);
+    if let Some(option) = automatic_white_balance_superseded_by {
+        technical_white_balance.diagnostics.reason = format!(
+            "automatic technical white balance was skipped because {option} applies its own bounded neutral balance"
+        );
+    }
     prophoto = technical_white_balance.image;
     let mut technical_white_balance_artifact = None;
     if options.write_artifacts && cli.debug {
@@ -4917,6 +5131,7 @@ fn build_interactive_render_cache_with_options(
                     "technical": technical_white_balance.diagnostics,
                     "technical_decision_status": decision_status,
                     "technical_evidence_evaluated": evidence_evaluated,
+                    "automatic_technical_superseded_by": automatic_white_balance_superseded_by,
                     "confidence_basis": confidence_basis,
                     "confidence_definition": "measured automatic scene-neutral evidence, an explicit user-authoritative manual setting, or zero for a disabled non-evaluation",
                     "technical_master_artifact": technical_white_balance_artifact,
@@ -4943,6 +5158,8 @@ fn build_interactive_render_cache_with_options(
 
     let auto_exposure_ev = if positive_input_mode {
         tonemap::positive_scan_auto_exposure_ev(&prophoto)
+    } else if render_negative_as_positive {
+        tonemap::negative_passthrough_auto_exposure_ev(&prophoto)
     } else {
         0.0
     };
@@ -4951,11 +5168,15 @@ fn build_interactive_render_cache_with_options(
         let exposed = prophoto.mapv(|v| (v * exposure_scale).max(0.0));
         if positive_input_mode {
             tonemap::fit_positive_scan_tone_params_with_diagnostics(&exposed)
+        } else if render_negative_as_positive {
+            tonemap::fit_negative_positive_tone_params_with_diagnostics(&exposed)
         } else {
             tonemap::fit_tone_params_with_diagnostics(&exposed)
         }
     } else if positive_input_mode {
         tonemap::fit_positive_scan_tone_params_with_diagnostics(&prophoto)
+    } else if render_negative_as_positive {
+        tonemap::fit_negative_positive_tone_params_with_diagnostics(&prophoto)
     } else {
         tonemap::fit_tone_params_with_diagnostics(&prophoto)
     };
@@ -5405,6 +5626,8 @@ fn save_interactive_render_with_options(
                     "tone_fit_policy".to_string(),
                     serde_json::json!(if cli.input_mode == InputMode::Positive {
                         "positive_scan_rgb"
+                    } else if cli.render_input == RenderInputMode::LinearPositive {
+                        "negative_linear_positive"
                     } else {
                         "negative_film"
                     }),

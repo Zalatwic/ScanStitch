@@ -126,6 +126,7 @@ fn positive_fast_cli(
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Positive,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Fast,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -1090,6 +1091,7 @@ fn test_full_pipeline_no_stitch() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -1815,6 +1817,7 @@ fn test_positive_pipeline_preserves_luminance_order_and_skips_negative_phases() 
         color_mode: scanstitch::colorspace::ColorMode::Calibrated,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Positive,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -2038,6 +2041,7 @@ fn test_positive_pipeline_applies_matching_embedded_icc_profile() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Positive,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -2189,6 +2193,7 @@ fn test_positive_pipeline_blocks_negative_like_mode_but_accepts_warm_positive() 
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Positive,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -2455,6 +2460,7 @@ fn test_pipeline_threads_stitch_runtime_flags_into_report() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -2566,6 +2572,7 @@ fn test_low_base_confidence_emits_working_image_warning() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -2722,6 +2729,7 @@ fn test_pipeline_retains_rebate_measurement_that_final_crop_removes() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::FilmFaithful,
         quality_mode: scanstitch::cli::QualityMode::Fast,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -2829,6 +2837,7 @@ fn test_manual_base_color_override_unblocks_base_but_not_negative_response_revie
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -3002,6 +3011,7 @@ fn test_pipeline_reports_valid_base_transmittance_for_8bit_tiff_inputs() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -3105,6 +3115,7 @@ fn test_working_image_phase_reports_raw_and_resolved_base_diagnostics() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -3195,6 +3206,7 @@ fn test_pipeline_reports_colorspace_headroom_diagnostics() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -3518,6 +3530,7 @@ fn test_pipeline_applies_valid_calibration_profile() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -3620,6 +3633,7 @@ fn test_negative_auto_uses_evidence_driven_color_and_preserves_density_headroom(
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -3753,6 +3767,7 @@ fn test_pipeline_rejects_invalid_calibration_profile_without_failing_render() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -3839,6 +3854,7 @@ fn test_pipeline_color_mode_calibrated_fails_without_calibration() {
         color_mode: scanstitch::colorspace::ColorMode::Calibrated,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -3911,6 +3927,7 @@ fn test_pipeline_applies_explicit_scanner_library_profile() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -3992,6 +4009,7 @@ fn test_pipeline_applies_validated_scanner_linearization_before_density() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::DirectDensity,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -4112,6 +4130,7 @@ fn test_pipeline_applies_explicit_scanner_and_roll_library_profiles() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -4199,6 +4218,7 @@ fn test_pipeline_applies_validated_measured_negative_response_before_colorspace_
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -4441,6 +4461,7 @@ fn test_pipeline_reports_tone_fit_diagnostics() {
         color_mode: scanstitch::colorspace::ColorMode::Auto,
         render_input: scanstitch::cli::RenderInputMode::Auto,
         input_mode: scanstitch::cli::InputMode::Negative,
+        positive_wb: scanstitch::cli::PositiveWbMode::Off,
         render_intent: scanstitch::cli::RenderIntent::ModernClean,
         quality_mode: scanstitch::cli::QualityMode::Perfect,
         white_balance: scanstitch::cli::WhiteBalanceArgs::default(),
@@ -4735,5 +4756,203 @@ fn unresolved_strong_border_candidate_propagates_to_final_geometry_review() {
     assert_eq!(
         save.metrics["render_review_status"],
         "blocked_geometry_review"
+    );
+}
+
+#[test]
+fn test_negative_linear_positive_opt_in_neutral_balances_then_passthrough() {
+    let tmp = TempDir::new().unwrap();
+    let input_dir = tmp.path().join("input");
+    std::fs::create_dir_all(&input_dir).unwrap();
+
+    let comp =
+        synthetic::film_negative_image(120, 240, 0, 20, [12000, 7000, 3000], [5200, 4100, 3400]);
+    let path1 = input_dir.join("comp1.tiff");
+    let path2 = input_dir.join("comp2.tiff");
+    scanstitch::tiff_io::save_tiff_u16(&comp, &path1).unwrap();
+    scanstitch::tiff_io::save_tiff_u16(&comp, &path2).unwrap();
+
+    let output_dir = tmp.path().join("output");
+    let mut cli = positive_fast_cli(vec![path1, path2], output_dir);
+    cli.force_no_stitch = true;
+    cli.input_mode = scanstitch::cli::InputMode::Negative;
+    cli.render_input = scanstitch::cli::RenderInputMode::LinearPositive;
+
+    let report = scanstitch::pipeline::run(&cli).unwrap();
+
+    // The opt-in linear-positive path inverts to a balanced linear positive, applies a conditional
+    // bounded neutral balance to remove the residual scene-dependent midtone cast, then renders
+    // it through the stable, trusted positive-scan colour path. The full image-derived colour
+    // matrix is intentionally not used here (it destabilised on the real corpus).
+    let colorspace_phase = report
+        .phases
+        .iter()
+        .find(|p| p.name == "colorspace_mapping")
+        .expect("colorspace_mapping phase");
+    assert_eq!(
+        colorspace_phase.metrics["mapping_strategy"],
+        "positive_rgb_passthrough"
+    );
+    assert_eq!(
+        colorspace_phase.metrics["render_input_source"],
+        "negative_linear_positive"
+    );
+    // The density phase records the conditional neutral-balance decision and gains.
+    let density_metrics = &report
+        .phases
+        .iter()
+        .find(|p| p.name == "density_inversion")
+        .expect("density_inversion phase")
+        .metrics;
+    assert!(
+        density_metrics["neutral_balance_applied"].is_boolean(),
+        "negative render records whether the conditional neutral balance engaged"
+    );
+    assert!(
+        density_metrics["neutral_balance_gains"].is_array(),
+        "negative render records per-channel neutral-balance gains"
+    );
+    assert_eq!(
+        density_metrics["render_path"],
+        "negative_linear_positive_neutral_balanced_passthrough"
+    );
+
+    // The tone stage records the pre-tone input percentiles that drove auto exposure.
+    let tone_phase = report
+        .phases
+        .iter()
+        .find(|p| p.name == "tone_mapping")
+        .expect("tone_mapping phase");
+    assert!(
+        tone_phase.metrics["tone_input_linear_percentiles"].is_array(),
+        "expected pre-tone input percentile diagnostics"
+    );
+
+    // The automatic technical balance must step aside instead of correcting twice.
+    let white_balance = report
+        .phases
+        .iter()
+        .find(|p| p.name == "white_balance")
+        .expect("white_balance phase");
+    assert_eq!(white_balance.metrics["technical"]["applied"], false);
+    assert_eq!(
+        white_balance.metrics["automatic_technical_superseded_by"],
+        "--render-input linear-positive"
+    );
+
+    // FastICA must be off this path; density inversion still runs.
+    let fastica_phase = report
+        .phases
+        .iter()
+        .find(|p| p.name == "fastica")
+        .expect("fastica phase");
+    assert_eq!(fastica_phase.metrics["skipped"], true);
+    let density_phase = report
+        .phases
+        .iter()
+        .find(|p| p.name == "density_inversion")
+        .expect("density_inversion phase");
+    assert_eq!(density_phase.metrics["skipped"], false);
+}
+
+#[test]
+fn test_positive_passthrough_applies_bounded_highlight_neutral_wb() {
+    // A cold-cast slide (teal: G and B run above R at every level) rendered through the
+    // positive passthrough must receive the bounded highlight-neutral white balance, and
+    // the correction must be reported in the colorspace phase metrics.
+    let tmp = TempDir::new().unwrap();
+    let input_dir = tmp.path().join("input");
+    std::fs::create_dir_all(&input_dir).unwrap();
+
+    let cold_slide = synthetic::gradient_image(120, 200, [1500, 1680, 1950], [40000, 44800, 52000]);
+    let path1 = input_dir.join("coldslide1.tiff");
+    let path2 = input_dir.join("coldslide2.tiff");
+    scanstitch::tiff_io::save_tiff_u16(&cold_slide, &path1).unwrap();
+    scanstitch::tiff_io::save_tiff_u16(&cold_slide, &path2).unwrap();
+
+    let output_dir = tmp.path().join("positive-wb-output");
+    let mut cli = positive_fast_cli(vec![path1, path2], output_dir.clone());
+    cli.force_no_stitch = true;
+    cli.bit_depth = 16;
+    cli.positive_wb = scanstitch::cli::PositiveWbMode::Auto;
+
+    let report = scanstitch::pipeline::run(&cli).unwrap();
+    let colorspace_phase = report
+        .phases
+        .iter()
+        .find(|phase| phase.name == "colorspace_mapping")
+        .expect("colorspace phase");
+    let wb = &colorspace_phase.metrics["highlight_neutral_wb"];
+    assert_eq!(
+        wb["applied"], true,
+        "cold slide must trigger the highlight-neutral WB: {wb}"
+    );
+    let red_gain = wb["gains"][0].as_f64().unwrap();
+    let blue_gain = wb["gains"][2].as_f64().unwrap();
+    assert!(
+        red_gain > 1.10 && red_gain <= 1.80 + 1e-9,
+        "teal cast should gain red up within bounds, got {red_gain}"
+    );
+    assert!(
+        blue_gain <= 1.0 + 1e-9,
+        "blue is the bright reference channel and must not be gained up, got {blue_gain}"
+    );
+
+    // The rendered output's bright region must be near-neutral after the correction.
+    let rendered = scanstitch::tiff_io::load_tiff_u16(&output_dir.join("output.tiff"), 16)
+        .unwrap()
+        .image;
+    let (h, w, _) = rendered.dim();
+    let mut sums = [0.0f64; 3];
+    let mut count = 0.0f64;
+    for y in 0..h {
+        for x in (w * 3 / 4)..w {
+            for c in 0..3 {
+                sums[c] += rendered[[y, x, c]] as f64;
+            }
+            count += 1.0;
+        }
+    }
+    let means: Vec<f64> = sums.iter().map(|s| s / count).collect();
+    let max = means.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let min = means.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!(
+        max - min < 0.12 * max,
+        "bright region should be near-neutral after WB: {means:?}"
+    );
+}
+
+#[test]
+fn test_positive_wb_off_disables_highlight_neutral_wb() {
+    // False-colour stock (infrared EIR) has an intentional look the WB statistics cannot
+    // distinguish from a cast; --positive-wb off must pass the frame through untouched
+    // and say so in the report.
+    let tmp = TempDir::new().unwrap();
+    let input_dir = tmp.path().join("input");
+    std::fs::create_dir_all(&input_dir).unwrap();
+
+    let cold_slide = synthetic::gradient_image(120, 200, [1500, 1680, 1950], [40000, 44800, 52000]);
+    let path1 = input_dir.join("irslide1.tiff");
+    let path2 = input_dir.join("irslide2.tiff");
+    scanstitch::tiff_io::save_tiff_u16(&cold_slide, &path1).unwrap();
+    scanstitch::tiff_io::save_tiff_u16(&cold_slide, &path2).unwrap();
+
+    let output_dir = tmp.path().join("positive-wb-off-output");
+    let mut cli = positive_fast_cli(vec![path1, path2], output_dir.clone());
+    cli.force_no_stitch = true;
+    cli.bit_depth = 16;
+
+    let report = scanstitch::pipeline::run(&cli).unwrap();
+    let colorspace_phase = report
+        .phases
+        .iter()
+        .find(|phase| phase.name == "colorspace_mapping")
+        .expect("colorspace phase");
+    let wb = &colorspace_phase.metrics["highlight_neutral_wb"];
+    assert_eq!(wb["mode"], "off");
+    assert_eq!(wb["applied"], false);
+    assert!(
+        wb["note"].as_str().unwrap().contains("disabled"),
+        "off mode must be reported: {wb}"
     );
 }

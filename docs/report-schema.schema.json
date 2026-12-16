@@ -144,6 +144,7 @@
             "held_out_measured_response_supported",
             "review_required_incomplete_measured_response_evidence",
             "review_required_unmeasured_frame_response",
+            "review_required_unmeasured_linear_positive_response",
             "review_required_unmeasured_unit_slope_response"
           ]
         },
@@ -209,6 +210,7 @@
                 "enum": [
                   "review_required_incomplete_measured_response_evidence",
                   "review_required_unmeasured_frame_response",
+                  "review_required_unmeasured_linear_positive_response",
                   "review_required_unmeasured_unit_slope_response"
                 ]
               }
@@ -234,6 +236,7 @@
           "enum": [
             "not_applicable_positive_input",
             "not_evaluated_explicit_direct_density_route",
+            "not_evaluated_linear_positive_route",
             "numerically_converged_physical_separation_unvalidated",
             "numerical_convergence_failed_physical_separation_unvalidated"
           ]
@@ -2246,7 +2249,7 @@
         "confidence_basis": { "type": "string" },
         "confidence_definition": { "type": "string" },
         "input_mode": { "enum": ["negative", "positive"] },
-        "render_input_mode": { "enum": ["auto", "ica", "direct-density"] },
+        "render_input_mode": { "enum": ["auto", "ica", "direct-density", "linear-positive"] },
         "render_intent": {
           "enum": ["modern-clean", "natural-neutral", "film-faithful"]
         },
